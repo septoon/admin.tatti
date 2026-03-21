@@ -16,14 +16,25 @@ function loadImageFromFile(file: File): Promise<HTMLImageElement> {
   });
 }
 
-export async function convertImageToWebp(file: File, quality = 0.9): Promise<File> {
-  const img = await loadImageFromFile(file);
-  const width = img.naturalWidth || img.width;
-  const height = img.naturalHeight || img.height;
+type ConvertOptions = {
+  quality?: number
+  maxDimension?: number
+}
 
-  if (width <= 0 || height <= 0) {
+export async function convertImageToWebp(file: File, options: ConvertOptions = {}): Promise<File> {
+  const quality = options.quality ?? 0.82
+  const maxDimension = options.maxDimension ?? 1600
+  const img = await loadImageFromFile(file);
+  const sourceWidth = img.naturalWidth || img.width;
+  const sourceHeight = img.naturalHeight || img.height;
+
+  if (sourceWidth <= 0 || sourceHeight <= 0) {
     throw new Error('Некорректный размер изображения');
   }
+
+  const scale = Math.min(1, maxDimension / Math.max(sourceWidth, sourceHeight))
+  const width = Math.max(1, Math.round(sourceWidth * scale))
+  const height = Math.max(1, Math.round(sourceHeight * scale))
 
   const canvas = document.createElement('canvas');
   canvas.width = width;

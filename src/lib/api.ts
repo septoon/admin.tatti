@@ -278,19 +278,6 @@ function buildUploadTarget(params: {
 export async function replaceServerImage(params: { oldImageUrl: string; webpFile: File | Blob }) {
   const target = buildReplaceTarget(params.oldImageUrl);
 
-  let directPutError: unknown = null;
-
-  // Попытка прямой замены по целевому пути (если бэкенд поддерживает PUT на статические файлы).
-  try {
-    await api.put(target.targetPath, params.webpFile, {
-      headers: { 'Content-Type': 'image/webp' },
-    });
-    return target.targetUrl;
-  } catch (err) {
-    // Fallback на выделенный endpoint замены.
-    directPutError = err;
-  }
-
   const endpointErrors: string[] = [];
 
   for (const pathMode of ['absolute', 'relative'] as UploadPathMode[]) {
@@ -318,10 +305,18 @@ export async function replaceServerImage(params: { oldImageUrl: string; webpFile
     }
   }
 
+  let directPutError: unknown = null;
+  try {
+    await api.put(target.targetPath, params.webpFile, {
+      headers: { 'Content-Type': 'image/webp' },
+    });
+    return target.targetUrl;
+  } catch (err) {
+    directPutError = err;
+  }
+
   const putErr = getErrorText(directPutError);
-  throw new Error(
-    `Не удалось заменить изображение. PUT ${target.targetPath}: ${putErr}. ${endpointErrors.join(' | ')}`,
-  );
+  throw new Error(`Не удалось заменить изображение. ${endpointErrors.join(' | ')} | PUT ${target.targetPath}: ${putErr}`);
 }
 
 export async function uploadMenuImage(params: {
@@ -343,15 +338,6 @@ export async function uploadMenuImage(params: {
     } catch (err) {
       errors.push(`replace: ${getErrorText(err)}`);
     }
-  }
-
-  try {
-    await api.put(target.targetPath, params.webpFile, {
-      headers: { 'Content-Type': 'image/webp' },
-    });
-    return target.targetUrl;
-  } catch (err) {
-    errors.push(`put ${target.targetPath}: ${getErrorText(err)}`);
   }
 
   const endpoints = Array.from(
@@ -386,6 +372,15 @@ export async function uploadMenuImage(params: {
         }
       }
     }
+  }
+
+  try {
+    await api.put(target.targetPath, params.webpFile, {
+      headers: { 'Content-Type': 'image/webp' },
+    });
+    return target.targetUrl;
+  } catch (err) {
+    errors.push(`put ${target.targetPath}: ${getErrorText(err)}`);
   }
 
   throw new Error(`Не удалось загрузить изображение на REACT_APP_API_BASE: ${errors.join(' | ')}`);

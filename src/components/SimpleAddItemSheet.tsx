@@ -90,9 +90,11 @@ export default function SimpleAddItemSheet({
             type="number"
             min="0"
             step="1"
+            inputMode="numeric"
+            pattern="[0-9]*"
             className={iosInput}
             value={draft.price}
-            onChange={(e) => onPriceChange(e.target.value)}
+            onChange={(e) => onPriceChange(e.target.value.replace(/[^\d]/g, ''))}
             required
           />
         </div>

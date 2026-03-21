@@ -55,6 +55,7 @@ export default function AddItemSheet({
   const iosLabel = iosUi.label
   const iosInput = `${iosUi.input} text-[16px] focus:ring-[#0a84ff]/35`
   const iosAttachButton = `${iosUi.subtleButton} w-full px-3.5 py-2.5 text-[15px] text-[#0a84ff]`
+  const iosPrimaryButton = iosUi.primaryButtonLarge
 
   return (
     <BottomSheet
@@ -63,12 +64,12 @@ export default function AddItemSheet({
       className="ios-add-item-sheet"
       header={false}
       expandOnContentDrag
-      snapPoints={({ maxHeight }) => Math.min(maxHeight * 0.78, 860)}
-      defaultSnap={({ maxHeight }) => Math.min(maxHeight * 0.78, 860)}
+      snapPoints={({ maxHeight }) => Math.min(maxHeight * 0.92, 920)}
+      defaultSnap={({ maxHeight }) => Math.min(maxHeight * 0.92, 920)}
     >
       <form
         ref={formRef}
-        className="space-y-4 pb-2"
+        className="space-y-4 pb-4"
         style={{
           fontFamily: iosUi.fontFamily,
         }}
@@ -174,7 +175,11 @@ export default function AddItemSheet({
             onChange={(e) => onDescriptionChange(e.target.value)}
           />
         </div>
-        <button type="submit" className="hidden" tabIndex={-1} aria-hidden="true" />
+        <div className="sticky bottom-0 -mx-4 border-t border-black/5 bg-[#f2f2f7]/95 px-4 pb-1 pt-3 backdrop-blur-xl dark:border-white/5 dark:bg-[#1c1c1e]/95">
+          <button type="submit" className={`${iosPrimaryButton} w-full`} disabled={addingItem}>
+            {addingItem ? 'Добавление...' : 'Добавить'}
+          </button>
+        </div>
       </form>
     </BottomSheet>
   )

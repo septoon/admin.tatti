@@ -763,12 +763,14 @@ export default function MenuPage() {
         fileInputRef={addDialogFileInputRef}
         onImageChange={handleAddItemImageChange}
       />
-      <BottomActionBar
-        text={isAddDialogOpen ? (addingItem ? 'Добавление...' : 'Добавить') : (saving ? 'Сохранение...' : 'Сохранить')}
-        onClick={onMainButtonClick}
-        disabled={isAddDialogOpen ? addingItem : saving}
-        loading={isAddDialogOpen ? addingItem : saving}
-      />
+      {!isAddDialogOpen ? (
+        <BottomActionBar
+          text={saving ? 'Сохранение...' : 'Сохранить'}
+          onClick={onMainButtonClick}
+          disabled={saving}
+          loading={saving}
+        />
+      ) : null}
       <input
         ref={fileInputRef}
         type="file"

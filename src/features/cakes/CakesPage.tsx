@@ -265,12 +265,14 @@ export default function CakesPage() {
         onImageChange={handleAddItemImageChange}
         submitting={addingItem}
       />
-      <BottomActionBar
-        text={isAddDialogOpen ? (addingItem ? 'Добавление...' : 'Добавить') : (saving ? 'Сохранение...' : 'Сохранить')}
-        onClick={onMainButtonClick}
-        disabled={isAddDialogOpen ? addingItem : saving}
-        loading={isAddDialogOpen ? addingItem : saving}
-      />
+      {!isAddDialogOpen ? (
+        <BottomActionBar
+          text={saving ? 'Сохранение...' : 'Сохранить'}
+          onClick={onMainButtonClick}
+          disabled={saving}
+          loading={saving}
+        />
+      ) : null}
     </div>
   )
 }

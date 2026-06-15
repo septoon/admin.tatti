@@ -18,6 +18,7 @@ type Row = {
   // поля, которые не редактируем в этом простом редакторе, но сохраним как есть
   cost?: string
   note?: string
+  includes?: string[]
 }
 
 type ServicePackagesObj = {
@@ -45,10 +46,12 @@ function toRows(obj: ServicePackagesObj) {
         name: v?.name ?? '',
         price: typeof v?.price === 'number' ? v.price : Number(v?.price ?? 0),
         image: Array.isArray(v?.images) ? v.images : (Array.isArray(v?.image) ? v.image : (typeof v?.image === 'string' ? v.image : (typeof v?.images === 'string' ? v.images : ''))),
-        // note (string) -> description[0]
-        description: typeof v?.note === 'string' && v.note.length > 0 ? [v.note] : [],
+        description: Array.isArray(v?.includes)
+          ? v.includes
+          : (typeof v?.note === 'string' && v.note.length > 0 ? [v.note] : []),
         cost: typeof v?.cost === 'string' ? v.cost : undefined,
         note: typeof v?.note === 'string' ? v.note : undefined,
+        includes: Array.isArray(v?.includes) ? v.includes : undefined,
       }))
     : []
 
@@ -66,7 +69,7 @@ function fromRows(pkgs: Row[], extras: Row[]): ServicePackagesObj {
       name: r.name ?? '',
       price: typeof r.price === 'number' ? r.price : Number(r.price ?? 0),
       includes: Array.isArray(r.description) ? r.description : [],
-      ...(r.cost ? { cost: r.cost } : {}),
+      cost: r.cost || `от ${typeof r.price === 'number' ? r.price : Number(r.price ?? 0)} р`,
       ...imagesOrImage,
     }
   })
@@ -80,9 +83,9 @@ function fromRows(pkgs: Row[], extras: Row[]): ServicePackagesObj {
       id: typeof r.id === 'number' ? r.id : generateId(1000 + idx),
       name: r.name ?? '',
       price: typeof r.price === 'number' ? r.price : Number(r.price ?? 0),
-      // description[] -> note (многострочный текст объединим через \n)
-      note: Array.isArray(r.description) ? r.description.join('\n') : (r.note ?? ''),
-      ...(r.cost ? { cost: r.cost } : {}),
+      includes: Array.isArray(r.description) ? r.description : [],
+      note: Array.isArray(r.description) ? r.description.join(', ') : (r.note ?? ''),
+      cost: r.cost || `Услуга ${typeof r.price === 'number' ? r.price : Number(r.price ?? 0)}₽`,
       ...imagesOrImage,
     }
   })
@@ -289,7 +292,7 @@ export default function ServicePackagesPage() {
       <section className={`${iosPanel} p-3 md:p-4`}>
         <div className="flex items-center gap-2">
           <div className="text-[20px] leading-6 font-semibold tracking-[-0.01em] text-[#111827] dark:text-[#f2f2f7]">
-            Дополнительно
+            Сопутствующие услуги
           </div>
           <button
             className={`${iosPrimaryButton} md:min-w-[132px] ml-auto`}

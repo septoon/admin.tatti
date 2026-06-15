@@ -29,7 +29,7 @@ export function NavTabs({
     { key: 'Отзывы', icon: <MdOutlineRateReview />, shortLabel: 'Отзывы' },
     { key: 'Торты', icon: <HiCake />, shortLabel: 'Торты' },
     { key: 'Пасха', icon: <GiEasterEgg />, shortLabel: 'Пасха' },
-    { key: 'Пакеты услуг', icon: <LuPackageOpen />, shortLabel: 'Пакеты' },
+    { key: 'Сопутствующие услуги', icon: <LuPackageOpen />, shortLabel: 'Услуги' },
     { key: 'Инфо', icon: <BsFillInfoCircleFill />, shortLabel: 'Инфо' },
   ];
 

@@ -102,7 +102,7 @@ function AppContent() {
             {tab === 'Отзывы' && <ReviewsPage />}
             {tab === 'Торты' && <CakesPage />}
             {tab === 'Пасха' && <EasterPage />}
-            {tab === 'Пакеты услуг' && <ServicePackagesPage />}
+            {tab === 'Сопутствующие услуги' && <ServicePackagesPage />}
             {tab === 'Инфо' && <InfoPage />}
           </div>
         </>

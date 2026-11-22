@@ -5,15 +5,16 @@ import { useConfirm } from './ConfirmProvider'
 import { iosUi } from '../styles/ios'
 
 export type Item = {
+  _key?: string;
   name: string;
   price?: number;
   image?: string | string[];
   description?: string[];
 };
 
-type Props = {
-  rows: Item[];
-  setRows: React.Dispatch<React.SetStateAction<Item[]>>;
+type Props<Row extends Item> = {
+  rows: Row[];
+  setRows: React.Dispatch<React.SetStateAction<Row[]>>;
   onDeleteRow?: (idx: number) => void;
   showName?: boolean;
   showPrice?: boolean;
@@ -21,10 +22,12 @@ type Props = {
   showDescription?: boolean;
   enableImageUpload?: boolean;
   uploadScope?: AdminImageScope;
+  disabled?: boolean;
+  onUploadStateChange?: (uploading: boolean) => void;
   iosStyles?: boolean;
 };
 
-export default function SimpleItemsEditor({
+export default function SimpleItemsEditor<Row extends Item>({
   rows,
   setRows,
   onDeleteRow,
@@ -34,11 +37,14 @@ export default function SimpleItemsEditor({
   showDescription = true,
   enableImageUpload = false,
   uploadScope,
+  disabled = false,
+  onUploadStateChange,
   iosStyles = false,
-}: Props) {
+}: Props<Row>) {
   const confirmDialog = useConfirm()
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const [uploadTarget, setUploadTarget] = React.useState<{ row: number; idx: number | null } | null>(null)
+  const [uploading, setUploading] = React.useState(false)
 
   const iosPanel = iosUi.panel
   const iosInputCompact = iosUi.inputCompact
@@ -50,7 +56,7 @@ export default function SimpleItemsEditor({
     const name = item?.name && item.name.trim() !== '' ? item.name : 'новое блюдо'
     const confirmed = await confirmDialog({
       title: 'Удалить позицию',
-      message: `Вы действительно хотите удалить ${name}? Это действие безвозвратно.`,
+      message: `Позиция «${name}» исчезнет с сайта после публикации.`,
       confirmText: 'Удалить',
       tone: 'danger',
     })
@@ -59,8 +65,10 @@ export default function SimpleItemsEditor({
 
   const update = (i: number, patch: Partial<Item>) => {
     setRows((prev) => {
-      const next = Array.isArray(prev) ? [...prev] : [];
-      next[i] = { ...(next[i] || { name: '', price: 0, image: '', description: [] }), ...patch };
+      const current = prev[i];
+      if (!current) return prev;
+      const next = [...prev];
+      next[i] = { ...current, ...patch };
       return next;
     });
   };
@@ -72,22 +80,17 @@ export default function SimpleItemsEditor({
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
-    if (!file || !uploadTarget) return
+    if (!file || !uploadTarget || disabled || uploading) return
+    setUploading(true)
+    onUploadStateChange?.(true)
     try {
       const { row, idx } = uploadTarget
       if (!uploadScope) throw new Error('Не задан uploadScope для редактора')
       const current = rows[row]
-      const currentUrl =
-        Array.isArray(current?.image) && typeof idx === 'number'
-          ? String(current.image[idx] || '')
-          : typeof current?.image === 'string'
-            ? current.image
-            : ''
       const webpFile = await convertImageToWebp(file)
       const url = await uploadAdminImage({
         scope: uploadScope,
         webpFile,
-        oldImageUrl: currentUrl || undefined,
         fileStem:
           (current?.name || '')
             .toLowerCase()
@@ -96,8 +99,9 @@ export default function SimpleItemsEditor({
       })
 
       setRows(prev => {
-        const next = Array.isArray(prev) ? [...prev] : []
-        const cur = next[row] || { name: '', price: 0, image: '', description: [] }
+        const cur = prev[row]
+        if (!cur) return prev
+        const next = [...prev]
         if (Array.isArray(cur.image)) {
           const arr = [...cur.image]
           const pos = typeof idx === 'number' ? idx : 0
@@ -112,6 +116,8 @@ export default function SimpleItemsEditor({
       console.error(err)
       alert('Ошибка загрузки изображения')
     } finally {
+      setUploading(false)
+      onUploadStateChange?.(false)
       setUploadTarget(null)
       if (fileInputRef.current) fileInputRef.current.value = ''
     }
@@ -123,7 +129,10 @@ export default function SimpleItemsEditor({
       const hasUrl = typeof url === 'string' && url.trim().length > 0
       if (!clickable && !hasUrl) return null
       return (
-        <div
+        <button
+          type="button"
+          disabled={!clickable}
+          aria-label={hasUrl ? 'Заменить фото' : 'Загрузить фото'}
           key={`preview-${String(key ?? imageIndex ?? i)}`}
           className={`relative inline-flex h-24 w-32 overflow-hidden ${
             iosStyles
@@ -150,17 +159,19 @@ export default function SimpleItemsEditor({
               <span className="text-[11px] font-medium text-white">Нажмите для замены</span>
             </div>
           )}
-        </div>
+        </button>
       )
     }
 
     // Массив ссылок
     if (Array.isArray(row.image)) {
+      const images = row.image
       return (
         <>
           {row.image.map((val, idx) => (
             <div key={idx} className="space-y-2 mt-1 first:mt-0">
               <input
+                aria-label={`Ссылка на фото ${idx + 1}`}
                 className={iosStyles ? iosInputCompact : 'rounded-md px-2 py-1 w-full'}
                 value={val}
                 onChange={(e) => {
@@ -173,6 +184,11 @@ export default function SimpleItemsEditor({
                 renderPreview(typeof val === 'string' ? val : '', idx, idx)}
             </div>
           ))}
+          {enableImageUpload && (
+            <button type="button" className={iosUi.subtleButton} onClick={() => triggerPick(i, images.length)}>
+              Добавить фото
+            </button>
+          )}
         </>
       );
     }
@@ -181,6 +197,7 @@ export default function SimpleItemsEditor({
     return (
       <div className="space-y-2">
         <input
+          aria-label="Ссылка на фото"
           className={iosStyles ? iosInputCompact : 'rounded-md px-2 py-1 w-full'}
           value={typeof row.image === 'string' ? row.image : ''}
           onChange={(e) => update(i, { image: e.target.value })}
@@ -259,10 +276,11 @@ export default function SimpleItemsEditor({
         </thead>
         <tbody className={iosStyles ? 'divide-y divide-black/5 dark:divide-white/5' : ''}>
           {rows.map((row, i) => (
-            <tr key={i} className={iosStyles ? 'align-top' : 'border-t align-top'}>
+            <tr key={row._key ?? i} className={iosStyles ? 'align-top' : 'border-t align-top'}>
               {showName && (
                 <td className={iosStyles ? 'p-3' : 'p-2'}>
                   <input
+                    aria-label="Название"
                     className={iosStyles ? iosInputCompact : 'rounded-md px-2 py-1 w-full'}
                     value={row.name ?? ''}
                     onChange={(e) => update(i, { name: e.target.value })}
@@ -273,6 +291,9 @@ export default function SimpleItemsEditor({
                 <td className={iosStyles ? 'p-3' : 'p-2'}>
                   <input
                     type="number"
+                    aria-label="Цена, ₽"
+                    min="0"
+                    step="0.01"
                     className={iosStyles ? iosInputCompact : 'rounded-md px-2 py-1 w-28'}
                     value={Number(row.price ?? 0)}
                     onChange={(e) => update(i, { price: Number(e.target.value) })}
@@ -310,7 +331,7 @@ export default function SimpleItemsEditor({
     <div className="grid gap-3 md:hidden">
       {rows.map((row, i) => (
         <div
-          key={i}
+          key={row._key ?? i}
           className={
             iosStyles
               ? `${iosPanel} p-4 space-y-3 text-[#111827] dark:text-[#f2f2f7]`
@@ -321,6 +342,7 @@ export default function SimpleItemsEditor({
             <div className="space-y-1">
               <div className={iosStyles ? iosLabel : 'text-xs text-slate-500'}>Название</div>
               <input
+                aria-label="Название"
                 className={
                   iosStyles
                     ? iosInputCompact
@@ -336,6 +358,9 @@ export default function SimpleItemsEditor({
               <div className={iosStyles ? iosLabel : 'text-xs text-slate-500'}>Цена</div>
               <input
                 type="number"
+                aria-label="Цена, ₽"
+                min="0"
+                step="0.01"
                 className={
                   iosStyles
                     ? iosInputCompact
@@ -392,7 +417,7 @@ export default function SimpleItemsEditor({
   }
 
   return (
-    <>
+    <fieldset className="min-w-0 space-y-3" disabled={disabled || uploading}>
       {Table}
       {Cards}
       <input
@@ -402,6 +427,6 @@ export default function SimpleItemsEditor({
         className="hidden"
         onChange={handleFileChange}
       />
-    </>
+    </fieldset>
   );
 }

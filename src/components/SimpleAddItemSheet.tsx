@@ -89,12 +89,12 @@ export default function SimpleAddItemSheet({
           <input
             type="number"
             min="0"
-            step="1"
-            inputMode="numeric"
-            pattern="[0-9]*"
+            step="0.01"
+            inputMode="decimal"
             className={iosInput}
+            aria-label="Цена, ₽"
             value={draft.price}
-            onChange={(e) => onPriceChange(e.target.value.replace(/[^\d]/g, ''))}
+            onChange={(e) => onPriceChange(e.target.value)}
             required
           />
         </div>

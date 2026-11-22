@@ -1,6 +1,7 @@
 import React from 'react'
+import { catalogPrice, nextCatalogItemId } from '../../lib/catalogItems'
 import { getFile, putFile, uploadAdminImage } from '../../lib/api'
-import SimpleItemsEditor from '../../components/SimpleItemsEditor'
+import SimpleItemsEditor, { type Item } from '../../components/SimpleItemsEditor'
 import SimpleAddItemSheet, { type SimpleItemDraft } from '../../components/SimpleAddItemSheet'
 import Loader from '../../components/Loader/Loader'
 import BottomActionBar from '../../components/BottomActionBar'
@@ -8,19 +9,14 @@ import { iosUi } from '../../styles/ios'
 import { convertImageToWebp } from '../../lib/imageToWebp'
 
 // Тип строки редактора: базовые поля + служебные
-type Row = {
-  _key?: string
-  id?: number
-  name: string
-  price?: number
-  image?: string | string[]
-  description?: string[]
+type Row = Item & {
+  _key: string
+  id: number
 }
-
 // Помощник: из объекта (как в cakes.json) -> массив для редактора
 function cakesObjectToRows(obj: any): Row[] {
   if (!obj || typeof obj !== 'object') return []
-  return Object.entries(obj).map(([key, v]: any) => {
+  return Object.entries(obj).map(([key, v]: any, index) => {
     const image: string | string[] = Array.isArray(v?.images)
       ? (v.images as string[])
       : Array.isArray(v?.image)
@@ -31,7 +27,7 @@ function cakesObjectToRows(obj: any): Row[] {
 
     return {
       _key: key,
-      id: v?.id,
+      id: v?.id ?? (Date.now() + index),
       name: v?.name ?? '',
       price: typeof v?.price === 'number' ? v.price : Number(v?.price ?? 0),
       image,
@@ -42,17 +38,17 @@ function cakesObjectToRows(obj: any): Row[] {
 
 // Помощник: из массива редактора -> объект формата cakes.json
 function rowsToCakesObject(rows: Row[]): Record<string, any> {
-  const out: Record<string, any> = {}
-  rows.forEach((r, idx) => {
-    const key = (r._key && r._key.trim()) || slugify(r.name) || `item_${idx + 1}`
+  const out: Record<string, any> = Object.create(null)
+  rows.forEach((r) => {
     const images: string[] = Array.isArray(r.image)
-      ? (r.image as string[]).map(s => String(s)).filter(Boolean)
+      ? r.image.map((url) => url.trim()).filter(Boolean)
       : (r.image ? [String(r.image)] : [])
 
-    out[key] = {
-      id: typeof r.id === 'number' ? r.id : generateId(idx),
+    const price = catalogPrice(r.name, r.price)
+    out[r._key] = {
+      id: r.id,
       name: r.name ?? '',
-      price: typeof r.price === 'number' ? r.price : Number(r.price ?? 0),
+      price,
       description: Array.isArray(r.description) ? r.description : [],
       images,
     }
@@ -70,11 +66,6 @@ function slugify(s: string): string {
     .replace(/^-+|-+$/g, '')
 }
 
-function generateId(seed: number): number {
-  // простой стабильный генератор id для новых записей
-  return Number(String(Date.now()).slice(-6)) + seed
-}
-
 function createEmptyDraft(): SimpleItemDraft {
   return {
     name: '',
@@ -89,6 +80,7 @@ export default function CakesPage() {
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
   const [saving, setSaving] = React.useState(false)
+  const [uploadingImage, setUploadingImage] = React.useState(false)
   const [isAddDialogOpen, setIsAddDialogOpen] = React.useState(false)
   const [addingItem, setAddingItem] = React.useState(false)
   const [newItemDraft, setNewItemDraft] = React.useState<SimpleItemDraft>(createEmptyDraft())
@@ -148,8 +140,7 @@ export default function CakesPage() {
     if (addingItem) return
     setAddingItem(true)
     try {
-      const parsedPrice = Number(draft.price)
-      const price = Number.isFinite(parsedPrice) ? parsedPrice : 0
+      const price = catalogPrice(draft.name, draft.price)
       const description = draft.description
         .split('\n')
         .map((line) => line.trim())
@@ -165,16 +156,17 @@ export default function CakesPage() {
         })
       }
 
-      setRows((prev) => [
-        ...prev,
-        {
-          _key: `item_${prev.length + 1}`,
+      setRows((prev) => {
+        const id = nextCatalogItemId(prev.flatMap((row) => [row.id, row._key]))
+        return [...prev, {
+          _key: String(id),
+          id,
           name: draft.name.trim(),
           price,
-          image: imageUrl,
+          image: imageUrl ? [imageUrl] : [],
           description,
-        },
-      ])
+        }]
+      })
       closeAddDialog()
     } catch (e: any) {
       alert('Ошибка добавления: ' + (e?.message || 'unknown'))
@@ -199,11 +191,12 @@ export default function CakesPage() {
   const deleteRow = (idx: number) => setRows(prev => prev.filter((_, i) => i !== idx))
 
   async function onSave() {
+    if (saving || uploadingImage) return
     setSaving(true)
     try {
       const payload = rowsToCakesObject(rows)
       await putFile('cakes.json', payload)
-      alert('Изменения сохранены')
+      alert('Изменения опубликованы на сайте')
     } catch (e: any) {
       alert('Ошибка сохранения: ' + (e?.message || 'unknown'))
     } finally {
@@ -233,6 +226,7 @@ export default function CakesPage() {
           </div>
           <button
             className={`${iosPrimaryButton} md:min-w-[132px] ml-auto`}
+            disabled={saving || uploadingImage}
             onClick={openAddDialog}
           >
             Добавить блюдо
@@ -240,6 +234,8 @@ export default function CakesPage() {
         </div>
       </section>
       <SimpleItemsEditor
+        disabled={saving || uploadingImage}
+        onUploadStateChange={setUploadingImage}
         rows={rows}
         setRows={setRows}
         onDeleteRow={deleteRow}
@@ -267,10 +263,10 @@ export default function CakesPage() {
       />
       {!isAddDialogOpen ? (
         <BottomActionBar
-          text={saving ? 'Сохранение...' : 'Сохранить'}
+          text={uploadingImage ? 'Загрузка фото…' : saving ? 'Публикация…' : 'Опубликовать на сайте'}
           onClick={onMainButtonClick}
-          disabled={saving}
-          loading={saving}
+          disabled={saving || uploadingImage}
+          loading={saving || uploadingImage}
         />
       ) : null}
     </div>

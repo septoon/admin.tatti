@@ -1,4 +1,5 @@
 import React from 'react'
+import { catalogPrice, nextCatalogItemId } from '../../lib/catalogItems'
 import { getFile, putFile, uploadAdminImage } from '../../lib/api'
 import SimpleItemsEditor from '../../components/SimpleItemsEditor'
 import SimpleAddItemSheet, { type SimpleItemDraft } from '../../components/SimpleAddItemSheet'
@@ -67,9 +68,9 @@ function fromRows(pkgs: Row[], extras: Row[]): ServicePackagesObj {
     return {
       id: typeof r.id === 'number' ? r.id : generateId(idx),
       name: r.name ?? '',
-      price: typeof r.price === 'number' ? r.price : Number(r.price ?? 0),
+      price: catalogPrice(r.name, r.price),
       includes: Array.isArray(r.description) ? r.description : [],
-      cost: r.cost || `от ${typeof r.price === 'number' ? r.price : Number(r.price ?? 0)} р`,
+      cost: r.cost || `от ${r.price} р`,
       ...imagesOrImage,
     }
   })
@@ -82,10 +83,10 @@ function fromRows(pkgs: Row[], extras: Row[]): ServicePackagesObj {
     return {
       id: typeof r.id === 'number' ? r.id : generateId(1000 + idx),
       name: r.name ?? '',
-      price: typeof r.price === 'number' ? r.price : Number(r.price ?? 0),
+      price: catalogPrice(r.name, r.price),
       includes: Array.isArray(r.description) ? r.description : [],
       note: Array.isArray(r.description) ? r.description.join(', ') : (r.note ?? ''),
-      cost: r.cost || `Услуга ${typeof r.price === 'number' ? r.price : Number(r.price ?? 0)}₽`,
+      cost: r.cost || `Услуга ${r.price}₽`,
       ...imagesOrImage,
     }
   })
@@ -122,6 +123,7 @@ export default function ServicePackagesPage() {
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
   const [saving, setSaving] = React.useState(false)
+  const [uploadingImage, setUploadingImage] = React.useState(false)
   const [isAddDialogOpen, setIsAddDialogOpen] = React.useState(false)
   const [addingItem, setAddingItem] = React.useState(false)
   const [addMode, setAddMode] = React.useState<'package' | 'extra'>('package')
@@ -185,8 +187,7 @@ export default function ServicePackagesPage() {
     if (addingItem) return
     setAddingItem(true)
     try {
-      const parsedPrice = Number(draft.price)
-      const price = Number.isFinite(parsedPrice) ? parsedPrice : 0
+      const price = catalogPrice(draft.name, draft.price)
       const description = draft.description
         .split('\n')
         .map((line) => line.trim())
@@ -202,7 +203,10 @@ export default function ServicePackagesPage() {
         })
       }
 
+      const id = nextCatalogItemId([...pkgs, ...extras].map((row) => row.id))
       const nextRow: Row = {
+        _key: String(id),
+        id,
         name: draft.name.trim(),
         price,
         image: imageUrl,
@@ -239,11 +243,12 @@ export default function ServicePackagesPage() {
   const delExtra = (idx: number) => setExtras(prev => prev.filter((_, i) => i !== idx))
 
   async function onSave() {
+    if (saving || uploadingImage) return
     setSaving(true)
     try {
       const payload = fromRows(pkgs, extras)
       await putFile('servicePackages.json', payload)
-      alert('Изменения сохранены')
+      alert('Изменения опубликованы на сайте')
     } catch (e: any) {
       alert('Ошибка сохранения: ' + (e?.message || 'unknown'))
     } finally {
@@ -273,6 +278,7 @@ export default function ServicePackagesPage() {
           </div>
           <button
             className={`${iosPrimaryButton} md:min-w-[132px] ml-auto`}
+            disabled={saving || uploadingImage}
             onClick={() => openAddDialog('package')}
           >
             Добавить пакет
@@ -281,6 +287,8 @@ export default function ServicePackagesPage() {
       </section>
 
       <SimpleItemsEditor
+        disabled={saving || uploadingImage}
+        onUploadStateChange={setUploadingImage}
         rows={pkgs}
         setRows={setPkgs}
         onDeleteRow={delPkg}
@@ -296,6 +304,7 @@ export default function ServicePackagesPage() {
           </div>
           <button
             className={`${iosPrimaryButton} md:min-w-[132px] ml-auto`}
+            disabled={saving || uploadingImage}
             onClick={() => openAddDialog('extra')}
           >
             Добавить услугу
@@ -304,6 +313,8 @@ export default function ServicePackagesPage() {
       </section>
 
       <SimpleItemsEditor
+        disabled={saving || uploadingImage}
+        onUploadStateChange={setUploadingImage}
         rows={extras}
         setRows={setExtras}
         onDeleteRow={delExtra}
@@ -331,10 +342,10 @@ export default function ServicePackagesPage() {
       />
       {!isAddDialogOpen ? (
         <BottomActionBar
-          text={saving ? 'Сохранение...' : 'Сохранить'}
+          text={uploadingImage ? 'Загрузка фото…' : saving ? 'Публикация…' : 'Опубликовать на сайте'}
           onClick={onMainButtonClick}
-          disabled={saving}
-          loading={saving}
+          disabled={saving || uploadingImage}
+          loading={saving || uploadingImage}
         />
       ) : null}
     </div>

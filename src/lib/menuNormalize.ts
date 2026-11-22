@@ -12,18 +12,27 @@ export function slugifyRu(input: string) {
 export function normalizeMenuLegacy(raw: any): NormalizedMenu {
   if (!raw || typeof raw !== 'object') throw new Error('Unexpected legacy format')
 
-  const categoryNames = Object.keys(raw)
+  let groups = raw
+  if (Array.isArray(raw)) {
+    groups = Object.create(null)
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue
+      const name = typeof item.category === 'string' && item.category ? item.category : 'Без категории'
+      ;(groups[name] ??= []).push(item)
+    }
+  }
+
+  const categoryNames = Object.keys(groups)
   const categories: Category[] = categoryNames.map((name, idx) => ({
-    id: slugifyRu(name),
+    id: `${slugifyRu(name)}-${idx + 1}`,
     name,
     sortOrder: idx + 1,
     isHidden: false,
   }))
 
   const usedLocalIds = new Set<string>()
-  const items: Item[] = categoryNames.flatMap((catName) => {
-    const catId = slugifyRu(catName)
-    const arr: any[] = Array.isArray(raw[catName]) ? raw[catName] : []
+  const items: Item[] = categories.flatMap(({ id: catId, name: catName }) => {
+    const arr: any[] = Array.isArray(groups[catName]) ? groups[catName].flat(Infinity).filter(Boolean) : []
     return arr.map((it: any, idx: number) => {
       const externalIdRaw = Number(it?.id)
       const externalId = Number.isFinite(externalIdRaw) ? externalIdRaw : undefined
@@ -71,7 +80,7 @@ export function normalizeMenuLegacy(raw: any): NormalizedMenu {
 }
 
 export function denormalizeToLegacy(data: NormalizedMenu): any {
-  const out: Record<string, any[]> = {}
+  const out: Record<string, any[]> = Object.create(null)
   const sortedCategories = [...data.categories].sort((a, b) => a.sortOrder - b.sortOrder)
   const catsById = new Map(sortedCategories.map(c => [c.id, c.name]))
 

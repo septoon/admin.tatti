@@ -1,8 +1,9 @@
 import React from 'react'
+import { catalogPrice, nextCatalogItemId } from '../../lib/catalogItems'
 import { HiOutlineCamera } from 'react-icons/hi'
 import BottomActionBar from '../../components/BottomActionBar'
 import Loader from '../../components/Loader/Loader'
-import { getFile, putFile, uploadAdminImage } from '../../lib/api'
+import { getSeasonalCatalog, putFile, uploadAdminImage } from '../../lib/api'
 import SimpleAddItemSheet, { type SimpleItemDraft } from '../../components/SimpleAddItemSheet'
 import { useConfirm } from '../../components/ConfirmProvider'
 import { iosUi } from '../../styles/ios'
@@ -20,10 +21,6 @@ type NewYearItem = {
   description: string[]
   images: ImageEntry[]
   imageField: ImageField
-}
-
-function generateId(seed = 0): string {
-  return `${Date.now()}-${seed}`
 }
 
 function slugify(value: string): string {
@@ -77,7 +74,7 @@ function mapRawToItems(raw: any): NewYearItem[] {
     }))
     return {
       key,
-      id: String(value?.id ?? generateId(idx)),
+      id: String(value?.id ?? (Date.now() + idx)),
       title: value?.name ?? '',
       price: typeof value?.price === 'number' ? value.price : Number(value?.price ?? 0),
       description: Array.isArray(value?.description) ? value.description : [],
@@ -88,14 +85,14 @@ function mapRawToItems(raw: any): NewYearItem[] {
 }
 
 function mapItemsToRaw(items: NewYearItem[]): Record<string, any> {
-  const out: Record<string, any> = {}
+  const out: Record<string, any> = Object.create(null)
   items.forEach((item, idx) => {
-    const key = item.key?.trim() || slugify(item.title) || `item_${idx + 1}`
+    const key = item.key
     const urls = (item.images ?? []).filter((img) => img.url.trim()).map((img) => img.url.trim())
     out[key] = {
-      id: Number(item.id) || Number(generateId(idx)),
+      id: Number(item.id) || (Date.now() + idx),
       name: item.title ?? '',
-      price: typeof item.price === 'number' ? item.price : Number(item.price ?? 0),
+      price: catalogPrice(item.title, item.price),
       description: Array.isArray(item.description) ? item.description : [],
     }
 
@@ -138,7 +135,7 @@ export default function NewYearPage() {
     ;(async () => {
       try {
         setLoading(true)
-        const data = await getFile('/new-year')
+        const data = await getSeasonalCatalog('new-year')
         setItems(mapRawToItems(data))
       } catch (e: any) {
         setError(e?.message || 'Ошибка загрузки')
@@ -192,8 +189,7 @@ export default function NewYearPage() {
     if (addingItem) return
     setAddingItem(true)
     try {
-      const parsedPrice = Number(draft.price)
-      const price = Number.isFinite(parsedPrice) ? parsedPrice : 0
+      const price = catalogPrice(draft.name, draft.price)
       const description = draft.description
         .split('\n')
         .map((line) => line.trim())
@@ -209,18 +205,18 @@ export default function NewYearPage() {
         })
       }
 
-      setItems((prev) => [
-        ...prev,
-        {
-          key: `item_${prev.length + 1}`,
-          id: generateId(prev.length),
+      setItems((prev) => {
+        const id = String(nextCatalogItemId(prev.flatMap((item) => [item.id, item.key])))
+        return [...prev, {
+          key: id,
+          id,
           title: draft.name.trim(),
           price,
           description,
           images: imageUrl ? [{ id: 'img-1', url: imageUrl }] : [],
           imageField: 'image',
-        },
-      ])
+        }]
+      })
       closeAddDialog()
     } catch (e: any) {
       alert('Ошибка добавления: ' + (e?.message || 'unknown'))
@@ -247,7 +243,7 @@ export default function NewYearPage() {
     const name = item?.title && item.title.trim() !== '' ? item.title : 'новое блюдо'
     const confirmed = await confirmDialog({
       title: 'Удалить блюдо',
-      message: `Вы действительно хотите удалить ${name}? Это действие безвозвратно.`,
+      message: `Вы действительно хотите удалить ${name}? Позиция исчезнет с сайта после публикации.`,
       confirmText: 'Удалить',
       tone: 'danger',
     })
@@ -255,26 +251,25 @@ export default function NewYearPage() {
   }
 
   function triggerPickImage(id: string) {
+    if (saving) return
     setUploadingId(id)
     fileInputRef.current?.click()
   }
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
-    if (!file || !uploadingId) return
+    if (!file || !uploadingId || saving) return
     try {
       setSaving(true)
       const item = items.find((entry) => entry.id === uploadingId)
-      const currentUrl = item?.images?.[0]?.url?.trim() || ''
       const webpFile = await convertImageToWebp(file)
       const url = await uploadAdminImage({
         scope: 'new-year',
         webpFile,
-        oldImageUrl: currentUrl || undefined,
         fileStem: `${slugify(item?.title || '') || 'new-year'}-${uploadingId}`,
       })
       updateItem(uploadingId, {
-        images: [{ id: 'img-1', url }],
+        images: [{ id: item?.images[0]?.id ?? 'img-1', url }, ...(item?.images.slice(1) ?? [])],
       })
     } catch (err: any) {
       console.error(err)
@@ -287,11 +282,12 @@ export default function NewYearPage() {
   }
 
   async function onSave() {
+    if (saving) return
     setSaving(true)
     try {
       const payload = mapItemsToRaw(items)
       await putFile('new-year.json', payload)
-      alert('Изменения сохранены')
+      alert('Изменения опубликованы на сайте')
     } catch (e: any) {
       alert('Ошибка сохранения: ' + (e?.message || 'unknown'))
     } finally {
@@ -325,6 +321,7 @@ export default function NewYearPage() {
           <button
             className={`${iosPrimaryButton} md:min-w-[132px] ml-auto`}
             onClick={openAddDialog}
+            disabled={saving}
           >
             Добавить блюдо
           </button>
@@ -352,6 +349,7 @@ export default function NewYearPage() {
                 <td className="p-3">
                   <input
                     className={iosInputCompact}
+                    aria-label="Название"
                     value={it.title}
                     onChange={(e) => updateItem(it.id, { title: e.target.value })}
                   />
@@ -360,6 +358,9 @@ export default function NewYearPage() {
                   <input
                     type="number"
                     className={iosInputCompact}
+                    aria-label="Цена, ₽"
+                    min="0"
+                    step="0.01"
                     value={it.price}
                     onChange={(e) => updateItem(it.id, { price: Number(e.target.value) })}
                   />
@@ -379,9 +380,10 @@ export default function NewYearPage() {
                   <div className="space-y-2">
                     <input
                       className={iosInputCompact}
+                      aria-label="Ссылка на фото"
                       value={it.images?.[0]?.url ?? ''}
                       onChange={(e) =>
-                        updateItem(it.id, { images: [{ id: 'img-1', url: e.target.value }] })
+                        updateItem(it.id, { images: [{ id: it.images[0]?.id ?? 'img-1', url: e.target.value }, ...it.images.slice(1)] })
                       }
                     />
                     {(it.images?.[0]?.url ?? '').trim() ? (
@@ -444,6 +446,7 @@ export default function NewYearPage() {
               <div className={iosLabel}>Название</div>
               <input
                 className={iosInputCompact}
+                aria-label="Название"
                 value={it.title}
                 onChange={(e) => updateItem(it.id, { title: e.target.value })}
               />
@@ -454,6 +457,9 @@ export default function NewYearPage() {
                 <input
                   type="number"
                   className={iosInputCompact}
+                  aria-label="Цена, ₽"
+                  min="0"
+                  step="0.01"
                   value={it.price}
                   onChange={(e) => updateItem(it.id, { price: Number(e.target.value) })}
                 />
@@ -462,9 +468,10 @@ export default function NewYearPage() {
                 <div className={iosLabel}>Картинка (URL)</div>
                 <input
                   className={iosInputCompact}
+                  aria-label="Ссылка на фото"
                   value={it.images?.[0]?.url ?? ''}
                   onChange={(e) =>
-                    updateItem(it.id, { images: [{ id: 'img-1', url: e.target.value }] })
+                    updateItem(it.id, { images: [{ id: it.images[0]?.id ?? 'img-1', url: e.target.value }, ...it.images.slice(1)] })
                   }
                 />
               </div>
@@ -544,7 +551,7 @@ export default function NewYearPage() {
       />
       {!isAddDialogOpen ? (
         <BottomActionBar
-          text={saving ? 'Сохранение...' : 'Сохранить'}
+          text={saving ? 'Подождите…' : 'Опубликовать на сайте'}
           onClick={onMainButtonClick}
           disabled={saving}
           loading={saving}

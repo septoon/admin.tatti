@@ -1,4 +1,5 @@
 import React from 'react';
+import { catalogPrice } from '../../lib/catalogItems';
 import { getMenu, saveMenu, uploadMenuImage } from '../../lib/api';
 import type { NormalizedMenu, Item } from '../../lib/types';
 import Loader from '../../components/Loader/Loader';
@@ -203,8 +204,7 @@ export default function MenuPage() {
     try {
       const externalId = getNextExternalId(data.items)
       const sortOrder = getNextSortOrder(data.items, draft.categoryId)
-      const parsedPrice = Number(draft.price)
-      const price = Number.isFinite(parsedPrice) ? parsedPrice : 0
+      const price = catalogPrice(draft.title, draft.price)
       const description = draft.description
         .split('\n')
         .map((line) => line.trim())
@@ -215,7 +215,6 @@ export default function MenuPage() {
         const webpFile = await convertImageToWebp(newItemImageFile)
         const uploadedUrl = await uploadMenuImage({
           webpFile,
-          categoryHintUrl: getCategoryHintUrl(draft.categoryId),
           fileStem: `image-${String(externalId)}`,
         })
         images = [{ id: `img-${draft.categoryId}-${externalId}`, url: uploadedUrl }]
@@ -331,40 +330,24 @@ export default function MenuPage() {
   }
 
   function triggerPickImage(id: string) {
+    if (saving) return
     setUploadingId(id)
     fileInputRef.current?.click()
-  }
-
-  function getCategoryHintUrl(categoryId: string, excludeItemId?: string): string | undefined {
-    if (!data) return undefined
-    const sameCategory = data.items.find(
-      (entry) =>
-        entry.id !== excludeItemId &&
-        entry.categoryId === categoryId &&
-        (entry.images?.[0]?.url ?? '').trim().length > 0,
-    )
-    if (sameCategory?.images?.[0]?.url) return sameCategory.images[0].url
-
-    const anyCategory = data.items.find((entry) => (entry.images?.[0]?.url ?? '').trim().length > 0)
-    return anyCategory?.images?.[0]?.url
   }
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     const currentUploadingId = uploadingId
-    if (!file || !currentUploadingId || !data) return
+    if (!file || !currentUploadingId || !data || saving) return
     try {
       setSaving(true)
       const item = data.items.find((it) => it.id === currentUploadingId)
       if (!item) throw new Error('Не найден товар для загрузки')
 
-      const oldImageUrl = item?.images?.[0]?.url?.trim() ?? ''
       const webpFile = await convertImageToWebp(file)
       const fileStem = `image-${String(item.externalId ?? item.sortOrder ?? item.id)}`
       const uploadedUrl = await uploadMenuImage({
         webpFile,
-        oldImageUrl: oldImageUrl || undefined,
-        categoryHintUrl: getCategoryHintUrl(item.categoryId, item.id),
         fileStem,
       })
       const imageId = item?.images?.[0]?.id ?? `img-${item.id}`
@@ -385,7 +368,7 @@ export default function MenuPage() {
     const name = item?.title && item.title.trim() !== '' ? item.title : 'новое блюдо';
     const confirmed = await confirmDialog({
       title: 'Удалить блюдо',
-      message: `Вы действительно хотите удалить ${name}? Это действие безвозвратно.`,
+      message: `Вы действительно хотите удалить ${name}? Позиция исчезнет с сайта после публикации.`,
       confirmText: 'Удалить',
       tone: 'danger',
     })
@@ -393,11 +376,12 @@ export default function MenuPage() {
   };
 
   async function onSave() {
-    if (!data) return;
+    if (!data || saving) return;
     setSaving(true);
     try {
+      data.items.forEach((item) => catalogPrice(item.title, item.price));
       await saveMenu(data);
-      alert('Изменения сохранены');
+      alert('Изменения опубликованы на сайте');
     } catch (e: any) {
       alert('Ошибка сохранения: ' + (e?.message || 'unknown'));
     } finally {
@@ -467,7 +451,7 @@ export default function MenuPage() {
           <button
             className={`${iosPrimaryButton} md:min-w-[132px]`}
             onClick={openAddDialog}
-            disabled={!newItemCategoryId}
+            disabled={!newItemCategoryId || saving}
           >
             Добавить блюдо
           </button>
@@ -505,6 +489,7 @@ export default function MenuPage() {
                   <td className="p-3">
                     <input
                       className={iosInputCompact}
+                      aria-label="Название"
                       value={it.title}
                       onChange={(e) => updateItem(it.id, { title: e.target.value })}
                     />
@@ -513,6 +498,9 @@ export default function MenuPage() {
                     <input
                       type="number"
                       className={iosInputCompact}
+                      aria-label="Цена, ₽"
+                      min="0"
+                      step="0.01"
                       value={it.price}
                       onChange={(e) => updateItem(it.id, { price: Number(e.target.value) })}
                     />
@@ -530,6 +518,7 @@ export default function MenuPage() {
                     <div className="space-y-2">
                       <input
                         className={iosInputCompact}
+                        aria-label="Ссылка на фото"
                         value={imageUrl}
                         onChange={(e) =>
                           updateItem(it.id, {
@@ -634,6 +623,7 @@ export default function MenuPage() {
                 <div className={iosLabel}>Название</div>
                 <input
                   className={iosInputCompact}
+                  aria-label="Название"
                   value={it.title}
                   onChange={(e) => updateItem(it.id, { title: e.target.value })}
                 />
@@ -645,6 +635,9 @@ export default function MenuPage() {
                   <input
                     type="number"
                     className={iosInputCompact}
+                    aria-label="Цена, ₽"
+                    min="0"
+                    step="0.01"
                     value={it.price}
                     onChange={(e) => updateItem(it.id, { price: Number(e.target.value) })}
                   />
@@ -653,6 +646,7 @@ export default function MenuPage() {
                   <div className={iosLabel}>Картинка (URL)</div>
                   <input
                     className={iosInputCompact}
+                    aria-label="Ссылка на фото"
                     value={imageUrl}
                     onChange={(e) =>
                       updateItem(it.id, { images: [{ id: imageId, url: e.target.value }] })
@@ -765,7 +759,7 @@ export default function MenuPage() {
       />
       {!isAddDialogOpen ? (
         <BottomActionBar
-          text={saving ? 'Сохранение...' : 'Сохранить'}
+          text={saving ? 'Подождите…' : 'Опубликовать на сайте'}
           onClick={onMainButtonClick}
           disabled={saving}
           loading={saving}

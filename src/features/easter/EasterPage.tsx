@@ -1,5 +1,6 @@
 import React from 'react'
-import { getFile, putFile, uploadAdminImage } from '../../lib/api'
+import { catalogPrice, nextCatalogItemId } from '../../lib/catalogItems'
+import { getSeasonalCatalog, putFile, uploadAdminImage } from '../../lib/api'
 import SimpleItemsEditor, { type Item } from '../../components/SimpleItemsEditor'
 import SimpleAddItemSheet, { type SimpleItemDraft } from '../../components/SimpleAddItemSheet'
 import Loader from '../../components/Loader/Loader'
@@ -7,35 +8,44 @@ import BottomActionBar from '../../components/BottomActionBar'
 import { iosUi } from '../../styles/ios'
 import { convertImageToWebp } from '../../lib/imageToWebp'
 
-function easterObjectToRows(obj: any): Item[] {
+type Row = Item & {
+  _key: string
+  id: number
+  weight?: number
+  weights?: { weight: number; price: number }[]
+}
+
+function easterObjectToRows(obj: any): Row[] {
   if (!obj || typeof obj !== 'object') return []
-  return Object.entries(obj).map(([key, v]: any) => {
+  return Object.entries(obj).map(([key, v]: any, index) => {
     // price: если есть weights[], берём первую цену, иначе обычную price
     const priceFromWeights = Array.isArray(v?.weights) && v.weights.length > 0 ? Number(v.weights[0]?.price ?? 0) : undefined
     return {
       _key: key,
-      id: v?.id,
+      id: v?.id ?? (Date.now() + index),
       name: v?.name ?? '',
-      price: typeof v?.price === 'number' ? v.price : (priceFromWeights ?? Number(v?.price ?? 0)),
-      image: Array.isArray(v?.image) ? v.image : (typeof v?.image === 'string' ? v.image : ''),
+      price: priceFromWeights ?? Number(v?.price ?? 0),
+      weight: v?.weight,
+      weights: Array.isArray(v?.weights) ? v.weights : undefined,
+      image: v?.images ?? v?.image ?? '',
       description: Array.isArray(v?.description) ? v.description : [],
     }
   })
 }
 
 // Массив строк редактора -> объект формата easter.json
-// ВНИМАНИЕ: здесь мы сохраняем простую плоскую цену `price`. 
-// Если раньше был weights[], он будет заменён на `price` (одна цена).
-function rowsToEasterObject(rows: Item[]): Record<string, any> {
-  const out: Record<string, any> = {}
-  rows.forEach((r, idx) => {
-    const key = (r._key && r._key.trim()) || slugify(r.name) || `item_${idx + 1}`
-    out[key] = {
-      id: typeof r.id === 'number' ? r.id : generateId(idx),
+function rowsToEasterObject(rows: Row[]): Record<string, any> {
+  const out: Record<string, any> = Object.create(null)
+  rows.forEach((r) => {
+    const price = catalogPrice(r.name, r.price)
+    out[r._key] = {
+      id: r.id,
       name: r.name ?? '',
-      price: typeof r.price === 'number' ? r.price : Number(r.price ?? 0),
+      price,
+      weight: r.weight,
+      weights: r.weights?.map((variant, index) => index === 0 ? { ...variant, price } : variant),
       description: Array.isArray(r.description) ? r.description : [],
-      image: Array.isArray(r.image) ? r.image : (typeof r.image === 'string' ? r.image : ''),
+      ...(Array.isArray(r.image) ? { images: r.image.map((url) => url.trim()).filter(Boolean) } : { image: r.image ?? '' }),
     }
   })
   return out
@@ -51,10 +61,6 @@ function slugify(s: string): string {
     .replace(/^-+|-+$/g, '')
 }
 
-function generateId(seed: number): number {
-  return Number(String(Date.now()).slice(-6)) + seed
-}
-
 function createEmptyDraft(): SimpleItemDraft {
   return {
     name: '',
@@ -65,10 +71,11 @@ function createEmptyDraft(): SimpleItemDraft {
 }
 
 export default function EasterPage() {
-  const [rows, setRows] = React.useState<Item[]>([])
+  const [rows, setRows] = React.useState<Row[]>([])
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
   const [saving, setSaving] = React.useState(false)
+  const [uploadingImage, setUploadingImage] = React.useState(false)
   const [isAddDialogOpen, setIsAddDialogOpen] = React.useState(false)
   const [addingItem, setAddingItem] = React.useState(false)
   const [newItemDraft, setNewItemDraft] = React.useState<SimpleItemDraft>(createEmptyDraft())
@@ -82,7 +89,7 @@ export default function EasterPage() {
     ;(async () => {
       try {
         setLoading(true)
-        const data = await getFile('/easter')
+        const data = await getSeasonalCatalog('easter')
         setRows(easterObjectToRows(data))
       } catch (e: any) {
         setError(e?.message || 'Ошибка загрузки')
@@ -128,8 +135,7 @@ export default function EasterPage() {
     if (addingItem) return
     setAddingItem(true)
     try {
-      const parsedPrice = Number(draft.price)
-      const price = Number.isFinite(parsedPrice) ? parsedPrice : 0
+      const price = catalogPrice(draft.name, draft.price)
       const description = draft.description
         .split('\n')
         .map((line) => line.trim())
@@ -145,16 +151,17 @@ export default function EasterPage() {
         })
       }
 
-      setRows((prev) => [
-        ...prev,
-        {
-          _key: `item_${prev.length + 1}`,
+      setRows((prev) => {
+        const id = nextCatalogItemId(prev.flatMap((row) => [row.id, row._key]))
+        return [...prev, {
+          _key: String(id),
+          id,
           name: draft.name.trim(),
           price,
           image: imageUrl,
           description,
-        },
-      ])
+        }]
+      })
       closeAddDialog()
     } catch (e: any) {
       alert('Ошибка добавления: ' + (e?.message || 'unknown'))
@@ -179,11 +186,12 @@ export default function EasterPage() {
   const deleteRow = (idx: number) => setRows(prev => prev.filter((_, i) => i !== idx))
 
   async function onSave() {
+    if (saving || uploadingImage) return
     setSaving(true)
     try {
       const payload = rowsToEasterObject(rows)
       await putFile('easter.json', payload)
-      alert('Изменения сохранены')
+      alert('Изменения опубликованы на сайте')
     } catch (e: any) {
       alert('Ошибка сохранения: ' + (e?.message || 'unknown'))
     } finally {
@@ -213,6 +221,7 @@ export default function EasterPage() {
           </div>
           <button
             className={`${iosPrimaryButton} md:min-w-[132px] ml-auto`}
+            disabled={saving || uploadingImage}
             onClick={openAddDialog}
           >
             Добавить блюдо
@@ -220,6 +229,8 @@ export default function EasterPage() {
         </div>
       </section>
       <SimpleItemsEditor
+        disabled={saving || uploadingImage}
+        onUploadStateChange={setUploadingImage}
         rows={rows}
         setRows={setRows}
         onDeleteRow={deleteRow}
@@ -247,10 +258,10 @@ export default function EasterPage() {
       />
       {!isAddDialogOpen ? (
         <BottomActionBar
-          text={saving ? 'Сохранение...' : 'Сохранить'}
+          text={uploadingImage ? 'Загрузка фото…' : saving ? 'Публикация…' : 'Опубликовать на сайте'}
           onClick={onMainButtonClick}
-          disabled={saving}
-          loading={saving}
+          disabled={saving || uploadingImage}
+          loading={saving || uploadingImage}
         />
       ) : null}
     </div>

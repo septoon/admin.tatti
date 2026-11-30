@@ -1,5 +1,5 @@
 import React from 'react'
-import { catalogPrice, nextCatalogItemId } from '../../lib/catalogItems'
+import { catalogPrice, nextCatalogItemId, orderedCatalogEntries } from '../../lib/catalogItems'
 import { HiOutlineCamera } from 'react-icons/hi'
 import BottomActionBar from '../../components/BottomActionBar'
 import Loader from '../../components/Loader/Loader'
@@ -7,6 +7,9 @@ import { getSeasonalCatalog, putFile, uploadAdminImage } from '../../lib/api'
 import SimpleAddItemSheet, { type SimpleItemDraft } from '../../components/SimpleAddItemSheet'
 import { useConfirm } from '../../components/ConfirmProvider'
 import { iosUi } from '../../styles/ios'
+import { useAdminDraft } from '../../lib/useAdminDraft'
+import OrderButtons, { moveEntry } from '../../components/OrderButtons'
+import CatalogVisibility from '../../components/CatalogVisibility'
 import { convertImageToWebp } from '../../lib/imageToWebp'
 
 type ImageEntry = { id: string; url: string }
@@ -21,6 +24,7 @@ type NewYearItem = {
   description: string[]
   images: ImageEntry[]
   imageField: ImageField
+  isHidden?: boolean
 }
 
 function slugify(value: string): string {
@@ -66,7 +70,7 @@ function normalizeImageSource(value: any): string[] {
 
 function mapRawToItems(raw: any): NewYearItem[] {
   if (!raw || typeof raw !== 'object') return []
-  return Object.entries(raw).map(([key, value]: [string, any], idx) => {
+  return orderedCatalogEntries(raw).map(([key, value]: [string, any], idx) => {
     const imageField: ImageField = typeof value?.image === 'string' ? 'image' : 'images'
     const images = normalizeImageSource(value?.images ?? value?.image).map((url, imageIdx) => ({
       id: `img-${idx}-${imageIdx}`,
@@ -80,6 +84,7 @@ function mapRawToItems(raw: any): NewYearItem[] {
       description: Array.isArray(value?.description) ? value.description : [],
       images,
       imageField,
+      isHidden: value?.hidden === true,
     }
   })
 }
@@ -91,6 +96,8 @@ function mapItemsToRaw(items: NewYearItem[]): Record<string, any> {
     const urls = (item.images ?? []).filter((img) => img.url.trim()).map((img) => img.url.trim())
     out[key] = {
       id: Number(item.id) || (Date.now() + idx),
+      sortOrder: idx + 1,
+      ...(item.isHidden ? { hidden: true } : {}),
       name: item.title ?? '',
       price: catalogPrice(item.title, item.price),
       description: Array.isArray(item.description) ? item.description : [],
@@ -123,6 +130,7 @@ export default function NewYearPage() {
   const [saving, setSaving] = React.useState(false)
   const [isAddDialogOpen, setIsAddDialogOpen] = React.useState(false)
   const [addingItem, setAddingItem] = React.useState(false)
+  const { markSaved, notify, status } = useAdminDraft([items], saving || addingItem)
   const [newItemDraft, setNewItemDraft] = React.useState<SimpleItemDraft>(createEmptyDraft())
   const [newItemImageFile, setNewItemImageFile] = React.useState<File | null>(null)
   const [newItemImagePreviewUrl, setNewItemImagePreviewUrl] = React.useState('')
@@ -136,14 +144,16 @@ export default function NewYearPage() {
       try {
         setLoading(true)
         const data = await getSeasonalCatalog('new-year')
-        setItems(mapRawToItems(data))
+        const loaded = mapRawToItems(data)
+        setItems(loaded)
+        markSaved([loaded])
       } catch (e: any) {
         setError(e?.message || 'Ошибка загрузки')
       } finally {
         setLoading(false)
       }
     })()
-  }, [])
+  }, [markSaved])
 
   React.useEffect(() => {
     if (!newItemImageFile) {
@@ -287,9 +297,10 @@ export default function NewYearPage() {
     try {
       const payload = mapItemsToRaw(items)
       await putFile('new-year.json', payload)
-      alert('Изменения опубликованы на сайте')
-    } catch (e: any) {
-      alert('Ошибка сохранения: ' + (e?.message || 'unknown'))
+      markSaved([items])
+      notify('Новогоднее меню опубликовано')
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Не удалось сохранить изменения', 'error')
     } finally {
       setSaving(false)
     }
@@ -313,26 +324,15 @@ export default function NewYearPage() {
 
   return (
     <div className="space-y-4 pb-2" style={{ fontFamily: iosFontFamily }}>
-      <section className={`${iosPanel} p-3 md:p-4`}>
-        <div className="flex items-center gap-2">
-          <div className="text-[22px] leading-7 font-semibold tracking-[-0.01em] text-[#111827] dark:text-[#f2f2f7]">
-            Новый Год
-          </div>
-          <button
-            className={`${iosPrimaryButton} md:min-w-[132px] ml-auto`}
-            onClick={openAddDialog}
-            disabled={saving}
-          >
-            Добавить блюдо
-          </button>
-        </div>
-      </section>
+      <button type="button" className={`${iosPrimaryButton} w-full sm:w-auto`}
+        onClick={openAddDialog} disabled={saving}>
+        Добавить блюдо
+      </button>
 
-      <div className={`overflow-auto hidden md:block ${iosPanel}`}>
+      <div className={`overflow-auto hidden lg:block ${iosPanel}`}>
         <table className="min-w-[900px] w-full text-sm text-[#111827] dark:text-[#f2f2f7]">
           <thead className="bg-white/70 dark:bg-[#2c2c2e]/70">
             <tr className="text-[11px] uppercase tracking-[0.04em] text-[#6b7280] dark:text-[#8e8e93]">
-              <th className="text-left p-3 w-36 font-semibold">Категория</th>
               <th className="text-left p-3 w-64 font-semibold">Название</th>
               <th className="text-left p-3 w-24 font-semibold">Цена</th>
               <th className="text-left p-3 font-semibold">Описание (по строкам)</th>
@@ -341,11 +341,8 @@ export default function NewYearPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-black/5 dark:divide-white/5">
-            {items.map((it) => (
+            {items.map((it, index) => (
               <tr key={it.id} className="align-top">
-                <td className="p-3">
-                  <input className={`${iosInputCompact} opacity-80`} value="Новый Год" readOnly />
-                </td>
                 <td className="p-3">
                   <input
                     className={iosInputCompact}
@@ -413,7 +410,11 @@ export default function NewYearPage() {
                     )}
                   </div>
                 </td>
-                <td className="p-3">
+                <td className="space-y-2 p-3">
+                  <CatalogVisibility name={it.title || 'Блюдо'} hidden={it.isHidden} disabled={saving}
+                    onChange={(isHidden) => updateItem(it.id, { isHidden })} />
+                  <OrderButtons name={it.title || 'Блюдо'} index={index} total={items.length} disabled={saving}
+                    onMove={(direction) => setItems((current) => moveEntry(current, index, direction))} />
                   <button
                     onClick={() => void confirmDelete(it.id)}
                     className={iosDangerButton}
@@ -428,20 +429,12 @@ export default function NewYearPage() {
         </table>
       </div>
 
-      <div className="grid gap-3 md:hidden">
-        {items.map((it) => (
+      <div className="grid gap-3 lg:hidden">
+        {items.map((it, index) => (
           <div
             key={it.id}
             className={`${iosPanel} p-4 space-y-3`}
           >
-            <div className="space-y-1">
-              <div className={iosLabel}>Категория</div>
-              <input
-                className={`${iosInputCompact} opacity-80`}
-                value="Новый Год"
-                readOnly
-              />
-            </div>
             <div className="space-y-1">
               <div className={iosLabel}>Название</div>
               <input
@@ -451,8 +444,8 @@ export default function NewYearPage() {
                 onChange={(e) => updateItem(it.id, { title: e.target.value })}
               />
             </div>
-            <div className="flex items-center gap-2">
-              <div className="flex-1 space-y-1">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="min-w-0 space-y-1">
                 <div className={iosLabel}>Цена</div>
                 <input
                   type="number"
@@ -464,7 +457,7 @@ export default function NewYearPage() {
                   onChange={(e) => updateItem(it.id, { price: Number(e.target.value) })}
                 />
               </div>
-              <div className="flex-1 space-y-1">
+              <div className="min-w-0 space-y-1">
                 <div className={iosLabel}>Картинка (URL)</div>
                 <input
                   className={iosInputCompact}
@@ -518,10 +511,14 @@ export default function NewYearPage() {
                 }
               />
             </div>
-            <div className="pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <CatalogVisibility name={it.title || 'Блюдо'} hidden={it.isHidden} disabled={saving}
+                onChange={(isHidden) => updateItem(it.id, { isHidden })} />
+              <OrderButtons name={it.title || 'Блюдо'} index={index} total={items.length} disabled={saving}
+                onMove={(direction) => setItems((current) => moveEntry(current, index, direction))} />
               <button
                 onClick={() => void confirmDelete(it.id)}
-                className={`${iosDangerButton} w-full`}
+                className={`${iosDangerButton} min-h-11`}
                 title="Удалить блюдо"
               >
                 Удалить блюдо
@@ -553,6 +550,7 @@ export default function NewYearPage() {
         <BottomActionBar
           text={saving ? 'Подождите…' : 'Опубликовать на сайте'}
           onClick={onMainButtonClick}
+          status={status}
           disabled={saving}
           loading={saving}
         />

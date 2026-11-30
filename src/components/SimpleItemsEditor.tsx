@@ -3,11 +3,14 @@ import { uploadAdminImage, type AdminImageScope } from '../lib/api'
 import { convertImageToWebp } from '../lib/imageToWebp'
 import { useConfirm } from './ConfirmProvider'
 import { iosUi } from '../styles/ios'
+import OrderButtons, { moveEntry } from './OrderButtons'
+import CatalogVisibility from './CatalogVisibility'
 
 export type Item = {
   _key?: string;
   name: string;
   price?: number;
+  isHidden?: boolean;
   image?: string | string[];
   description?: string[];
 };
@@ -16,6 +19,7 @@ type Props<Row extends Item> = {
   rows: Row[];
   setRows: React.Dispatch<React.SetStateAction<Row[]>>;
   onDeleteRow?: (idx: number) => void;
+  showVisibility?: boolean;
   showName?: boolean;
   showPrice?: boolean;
   showImage?: boolean;
@@ -31,6 +35,7 @@ export default function SimpleItemsEditor<Row extends Item>({
   rows,
   setRows,
   onDeleteRow,
+  showVisibility = false,
   showName = true,
   showPrice = true,
   showImage = true,
@@ -211,7 +216,7 @@ export default function SimpleItemsEditor<Row extends Item>({
 
   // ---------- Desktop table ----------
   const Table = (
-    <div className={`hidden md:block overflow-auto ${iosStyles ? iosPanel : 'rounded-md'}`}>
+    <div className={`hidden lg:block overflow-auto ${iosStyles ? iosPanel : 'rounded-md'}`}>
       <table
         className={`min-w-[900px] w-full text-sm ${
           iosStyles ? 'text-[#111827] dark:text-[#f2f2f7]' : ''
@@ -312,7 +317,11 @@ export default function SimpleItemsEditor<Row extends Item>({
                   />
                 </td>
               )}
-              <td className={iosStyles ? 'p-3 text-right' : 'p-2 text-right'}>
+              <td className={iosStyles ? 'space-y-2 p-3' : 'space-y-2 p-2'}>
+                {showVisibility && <CatalogVisibility name={row.name || 'Позиция'} hidden={row.isHidden}
+                  onChange={(isHidden) => update(i, { isHidden })} />}
+                <OrderButtons name={row.name || 'Позиция'} index={i} total={rows.length}
+                  onMove={(direction) => setRows((current) => moveEntry(current, i, direction))} />
                 <button
                   onClick={() => void confirmDelete(i)}
                   className={iosStyles ? `${iosDangerButton} ml-auto` : 'ml-auto bg-red text-white opacity-80 px-2 py-0.5 rounded-md z-0'}>
@@ -328,7 +337,7 @@ export default function SimpleItemsEditor<Row extends Item>({
 
   // ---------- Mobile cards ----------
   const Cards = (
-    <div className="grid gap-3 md:hidden">
+    <div className="grid gap-3 lg:hidden">
       {rows.map((row, i) => (
         <div
           key={row._key ?? i}
@@ -393,10 +402,14 @@ export default function SimpleItemsEditor<Row extends Item>({
               />
             </div>
           )}
-          <div className="pt-2 text-right">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+            {showVisibility && <CatalogVisibility name={row.name || 'Позиция'} hidden={row.isHidden}
+                  onChange={(isHidden) => update(i, { isHidden })} />}
+                <OrderButtons name={row.name || 'Позиция'} index={i} total={rows.length}
+              onMove={(direction) => setRows((current) => moveEntry(current, i, direction))} />
             <button
               onClick={() => void confirmDelete(i)}
-              className={`${iosDangerButton} w-full`}
+              className={`${iosDangerButton} min-h-11`}
             >
               Удалить
             </button>

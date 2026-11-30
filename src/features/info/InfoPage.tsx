@@ -4,6 +4,7 @@ import SimpleItemsEditor from '../../components/SimpleItemsEditor'
 import Loader from '../../components/Loader/Loader'
 import BottomActionBar from '../../components/BottomActionBar'
 import { iosUi } from '../../styles/ios'
+import { useAdminDraft } from '../../lib/useAdminDraft'
 
 // Строка редактора для INFO (используем только image, остальные поля игнорируются при сохранении)
 type Row = {
@@ -32,20 +33,23 @@ export default function InfoPage() {
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
   const [saving, setSaving] = React.useState(false)
+  const { markSaved, notify, status } = useAdminDraft([rows], saving)
 
   React.useEffect(() => {
     ;(async () => {
       try {
         setLoading(true)
         const data = await getFile('/info')
-        setRows(infoObjectToRows(data))
+        const loaded = infoObjectToRows(data)
+        setRows(loaded)
+        markSaved([loaded])
       } catch (e: any) {
         setError(e?.message || 'Ошибка загрузки')
       } finally {
         setLoading(false)
       }
     })()
-  }, [])
+  }, [markSaved])
 
   const addRow = () => {
     setRows((prev) => [...prev, { image: '', name: '', price: 0, description: [] }])
@@ -57,9 +61,10 @@ export default function InfoPage() {
     try {
       const payload = rowsToInfoObject(rows)
       await putFile('info.json', payload)
-      alert('Изменения сохранены')
-    } catch (e: any) {
-      alert('Ошибка сохранения: ' + (e?.message || 'unknown'))
+      markSaved([rows])
+      notify('Информация сохранена')
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Не удалось сохранить изменения', 'error')
     } finally {
       setSaving(false)
     }
@@ -102,7 +107,7 @@ export default function InfoPage() {
       <div className={`${iosPanel} px-4 py-3 text-xs text-[#6b7280] dark:text-[#8e8e93]`}>
         Совет: редактируй только колонку <b>Картинка (URL)</b>. Остальные поля будут проигнорированы при сохранении.
       </div>
-      <BottomActionBar text={saving ? 'Сохранение...' : 'Сохранить'} onClick={onSave} disabled={saving} loading={saving} />
+      <BottomActionBar text={saving ? 'Сохранение...' : 'Сохранить'} onClick={onSave} status={status} disabled={saving} loading={saving} />
     </div>
   )
 }

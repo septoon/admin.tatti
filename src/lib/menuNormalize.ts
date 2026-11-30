@@ -1,5 +1,7 @@
 import { Category, Item, NormalizedMenu } from './types'
 
+export const menuMetadataKey = '__tatti_menu'
+
 export function slugifyRu(input: string) {
   const map: Record<string, string> = {
     'ё':'yo','й':'y','ц':'ts','у':'u','к':'k','е':'e','н':'n','г':'g','ш':'sh','щ':'sch','з':'z','х':'h','ъ':'',
@@ -22,12 +24,18 @@ export function normalizeMenuLegacy(raw: any): NormalizedMenu {
     }
   }
 
-  const categoryNames = Object.keys(groups)
+  const metadata = Array.isArray(raw) ? undefined : raw[menuMetadataKey]
+  const names = Object.keys(groups).filter((name) => name !== menuMetadataKey)
+  const remaining = new Set(names)
+  const order: unknown[] = Array.isArray(metadata?.categoryOrder) ? metadata.categoryOrder : []
+  const categoryNames = [...order, ...names]
+    .filter((name): name is string => typeof name === 'string' && remaining.delete(name))
+  const hidden = new Set(Array.isArray(metadata?.hiddenCategories) ? metadata.hiddenCategories : [])
   const categories: Category[] = categoryNames.map((name, idx) => ({
     id: `${slugifyRu(name)}-${idx + 1}`,
     name,
     sortOrder: idx + 1,
-    isHidden: false,
+    isHidden: hidden.has(name),
   }))
 
   const usedLocalIds = new Set<string>()
@@ -62,6 +70,7 @@ export function normalizeMenuLegacy(raw: any): NormalizedMenu {
         images: it.image
           ? [{ id: `img-${localId}`, url: String(it.image), alt: String(it.name ?? '') }]
           : [],
+        isHidden: it.hidden === true,
         available: true,
         featured: false,
         sortOrder,
@@ -80,9 +89,13 @@ export function normalizeMenuLegacy(raw: any): NormalizedMenu {
 }
 
 export function denormalizeToLegacy(data: NormalizedMenu): any {
-  const out: Record<string, any[]> = Object.create(null)
+  const out: Record<string, unknown> = Object.create(null)
   const sortedCategories = [...data.categories].sort((a, b) => a.sortOrder - b.sortOrder)
   const catsById = new Map(sortedCategories.map(c => [c.id, c.name]))
+  const names = sortedCategories.map(({ name }) => name.trim())
+  if (names.some((name) => !name || name === menuMetadataKey) || new Set(names).size !== names.length) {
+    throw new Error('Названия категорий должны быть уникальными и непустыми')
+  }
 
   const existingNumericIds = data.items
     .map((item) => Number(item.externalId))
@@ -118,7 +131,7 @@ export function denormalizeToLegacy(data: NormalizedMenu): any {
       .sort(compareItems)
 
     const usedIdsInCategory = new Set<number>()
-    out[catName] = catItems.map((item) => {
+    out[catName] = catItems.map((item, index) => {
       const currentExternalId = Number(item.externalId)
       let legacyId = Number.isFinite(currentExternalId) ? currentExternalId : getNextGeneratedId()
       if (usedIdsInCategory.has(legacyId)) {
@@ -130,11 +143,17 @@ export function denormalizeToLegacy(data: NormalizedMenu): any {
         id: legacyId,
         name: item.title,
         price: item.price,
-        description: item.description,
-        image: item.images?.[0]?.url ?? ''
+        description: item.description.filter((line) => typeof line === 'string' && line.trim()),
+        image: item.images?.[0]?.url ?? '',
+        sortOrder: index + 1,
+        ...(item.isHidden ? { hidden: true } : {})
       }
     })
   }
 
+  out[menuMetadataKey] = {
+    categoryOrder: categoryIds.map((id) => catsById.get(id) ?? id),
+    hiddenCategories: sortedCategories.filter(({ isHidden }) => isHidden).map(({ name }) => name),
+  }
   return out
 }

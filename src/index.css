@@ -17,7 +17,7 @@ body {
 }
 
 .app-shell-safe-area {
-  padding-top: calc(3rem + env(safe-area-inset-top));
+  padding-top: calc(1.25rem + env(safe-area-inset-top));
   padding-right: 1rem;
   padding-bottom: calc(1rem + env(safe-area-inset-bottom));
   padding-left: 1rem;
@@ -35,32 +35,22 @@ body {
 }
 
 select {
-  /* убираем стандартную стрелку */
   appearance: none;
-  -webkit-appearance: none;
-  -moz-appearance: none;
-
-  /* пространство под иконку */
-  padding-right: 2.25rem;
-
-  /* Кастомная стрелка: URL-ЭНКОДИНГ для Safari/Firefox */
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  padding-inline-end: 2.25rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 0.75rem center; /* регулируй отступ */
-  background-size: 1rem;                      /* регулируй толщину/размер */
-
-  /* чтобы иконка подстраивалась под цвет текста */
-  color: inherit;
+  background-position: right 0.75rem center;
+  background-size: 1rem;
 }
 
-:root {
-  --select-color: #000;
+[data-color-scheme='dark'] select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23cbd5e1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 }
-:root[data-color-scheme='dark'] {
-  --select-color: #fff;
+
+.admin-shell select,
+.ios-add-item-sheet select {
+  padding-inline-end: 2.25rem;
 }
-/* применяем цвет к тексту и стрелке (currentColor) */
-select { color: var(--select-color); }
 
 .ios-add-item-sheet {
   --rsbs-bg: #f2f2f7;
@@ -84,7 +74,11 @@ select { color: var(--select-color); }
 }
 
 .ios-add-item-sheet [data-rsbs-content] {
-  padding: 0 1rem calc(env(safe-area-inset-bottom) + 0.75rem);
+  padding: 0 1rem;
+}
+
+.ios-add-item-sheet [data-rsbs-footer] {
+  padding: 0.625rem 1rem calc(0.625rem + env(safe-area-inset-bottom));
 }
 
 @media (min-width: 768px) {
@@ -95,6 +89,96 @@ select { color: var(--select-color); }
   }
 
   .ios-add-item-sheet [data-rsbs-content] {
-    padding: 0 1.25rem calc(env(safe-area-inset-bottom) + 0.75rem);
+    padding: 0 1.25rem;
+  }
+}
+
+.admin-shell {
+  --admin-gutter: clamp(0.75rem, 2.5vw, 1.5rem);
+  --admin-surface: #f8fafc;
+  --admin-line: #d4dce7;
+  --admin-ink: #182336;
+  --admin-selected: #e2eeff;
+  --admin-selected-ink: #17477e;
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+  color: var(--admin-ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+[data-color-scheme='dark'] .admin-shell {
+  --admin-surface: #20262f;
+  --admin-line: #374151;
+  --admin-ink: #f0f4fa;
+  --admin-selected: #233d5c;
+  --admin-selected-ink: #dcecff;
+}
+
+.admin-scroll {
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  scroll-padding-block: 1rem;
+}
+
+.admin-content {
+  width: min(100%, 76rem);
+  margin-inline: auto;
+  padding: calc(0.75rem + env(safe-area-inset-top)) var(--admin-gutter) 1.25rem;
+}
+
+.admin-header {
+  display: grid;
+  gap: 0.75rem;
+  padding-block-end: 0.875rem;
+  margin-block-end: 1.125rem;
+  border-block-end: 1px solid var(--admin-line);
+}
+
+.admin-nav-button {
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--admin-line);
+  border-radius: 0.625rem;
+  background: var(--admin-surface);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.admin-nav-button:hover,
+.admin-nav-button[aria-current='page'] {
+  background: var(--admin-selected);
+  color: var(--admin-selected-ink);
+}
+
+#admin-actions:not(:empty) {
+  background: var(--admin-surface);
+  border-block-start: 1px solid var(--admin-line);
+}
+
+.admin-actions-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem 1rem;
+  width: min(100%, 76rem);
+  margin-inline: auto;
+  padding: 0.625rem var(--admin-gutter) calc(0.625rem + env(safe-area-inset-bottom));
+}
+
+.admin-shell :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid #0a84ff;
+  outline-offset: 2px;
+}
+
+.admin-shell :is(input, select, textarea) {
+  font-size: max(16px, 1em);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-shell * {
+    transition-duration: 0s !important;
   }
 }

@@ -6,10 +6,12 @@ import Loader from '../../components/Loader/Loader';
 import BottomActionBar from '../../components/BottomActionBar';
 import { useConfirm } from '../../components/ConfirmProvider';
 import { IoSearch } from 'react-icons/io5';
-import { HiOutlineCamera } from 'react-icons/hi';
+import { HiChevronDown, HiOutlineCamera } from 'react-icons/hi';
+import OrderButtons, { moveEntry } from '../../components/OrderButtons';
 import { convertImageToWebp } from '../../lib/imageToWebp';
 import AddItemSheet from './components/AddItemSheet';
 import { iosUi } from '../../styles/ios';
+import { useAdminDraft } from '../../lib/useAdminDraft';
 
 function compareItems(a: Item, b: Item) {
   const sa = Number(a.sortOrder ?? 0)
@@ -42,12 +44,14 @@ export default function MenuPage() {
   const [filter, setFilter] = React.useState<string>('all');
   const [query, setQuery] = React.useState<string>('');
   const [saving, setSaving] = React.useState(false);
+  const [openItemId, setOpenItemId] = React.useState<string | null>(null);
   const [newItemCategoryId, setNewItemCategoryId] = React.useState<string>('');
   const [isAddDialogOpen, setIsAddDialogOpen] = React.useState(false)
   const [newItemDraft, setNewItemDraft] = React.useState<NewItemDraft>(createEmptyDraft(''))
   const [newItemImageFile, setNewItemImageFile] = React.useState<File | null>(null)
   const [newItemImagePreviewUrl, setNewItemImagePreviewUrl] = React.useState<string>('')
   const [addingItem, setAddingItem] = React.useState(false)
+  const { markSaved, notify, clearFeedback, status } = useAdminDraft([data], saving || addingItem)
 
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const addDialogFileInputRef = React.useRef<HTMLInputElement>(null)
@@ -60,18 +64,21 @@ export default function MenuPage() {
         setLoading(true);
         const res = await getMenu();
         setData(res);
+        markSaved([res]);
       } catch (e: any) {
         setError(e?.message || 'Ошибка загрузки меню');
       } finally {
         setLoading(false);
       }
     })();
-  }, []);
+  }, [markSaved]);
 
   const cats = React.useMemo(
-    () => (data ? [...data.categories].sort((a, b) => a.sortOrder - b.sortOrder) : []),
-    [data],
+    () => [...(data?.categories ?? [])].sort((a, b) => a.sortOrder - b.sortOrder),
+    [data?.categories],
   )
+  const categoryOrder = new Map(cats.map(({ id }, index) => [id, index]))
+  const categoriesById = new Map(cats.map((category) => [category.id, category]))
 
   React.useEffect(() => {
     if (!cats.length) {
@@ -127,11 +134,6 @@ export default function MenuPage() {
     return positions
   }, [data])
 
-  function getCatName(id: string) {
-    const f = cats.find((c) => c.id === id);
-    return f ? f.name : '';
-  }
-
   function getNextExternalId(items: Item[]): number {
     let maxExternalId = 0
     for (const item of items) {
@@ -160,19 +162,19 @@ export default function MenuPage() {
   }
 
   function updateItem(id: string, patch: Partial<Item>) {
-    if (!data) return;
-    setData({
-      ...data,
-      items: data.items.map((it) => (it.id === id ? { ...it, ...patch } : it)),
-    });
+    clearFeedback()
+    setData((current) => current && ({
+      ...current,
+      items: current.items.map((item) => item.id === id ? { ...item, ...patch } : item),
+    }))
   }
 
   function deleteItem(id: string) {
-    if (!data) return;
-    setData({
-      ...data,
-      items: data.items.filter((it) => it.id !== id),
-    });
+    clearFeedback()
+    setData((current) => current && ({
+      ...current,
+      items: current.items.filter((item) => item.id !== id),
+    }))
   }
 
   function openAddDialog() {
@@ -237,6 +239,7 @@ export default function MenuPage() {
         ...data,
         items: [...data.items, newItem],
       })
+      clearFeedback()
       setFilter(draft.categoryId)
       setQuery('')
       setNewItemCategoryId(draft.categoryId)
@@ -255,14 +258,6 @@ export default function MenuPage() {
     await addItemFromDraft(newItemDraft)
   }
 
-  function onMainButtonClick() {
-    if (isAddDialogOpen) {
-      addDialogFormRef.current?.requestSubmit()
-      return
-    }
-    void onSave()
-  }
-
   function moveItemWithinCategory(id: string, direction: -1 | 1) {
     if (!data) return
     const current = data.items.find((item) => item.id === id)
@@ -271,12 +266,8 @@ export default function MenuPage() {
     const inCategory = data.items.filter((item) => item.categoryId === current.categoryId).sort(compareItems)
     const index = inCategory.findIndex((item) => item.id === id)
     if (index < 0) return
-    const targetIndex = index + direction
-    if (targetIndex < 0 || targetIndex >= inCategory.length) return
-
-    const reordered = [...inCategory]
-    const [moved] = reordered.splice(index, 1)
-    reordered.splice(targetIndex, 0, moved)
+    const reordered = moveEntry(inCategory, index, direction)
+    clearFeedback()
     const nextSortMap = new Map(reordered.map((item, itemIndex) => [item.id, itemIndex + 1]))
 
     setData({
@@ -322,6 +313,7 @@ export default function MenuPage() {
     )
     nextItems = normalizeCategorySortOrder(nextItems, current.categoryId)
     nextItems = normalizeCategorySortOrder(nextItems, targetCategoryId)
+    clearFeedback()
 
     setData({
       ...data,
@@ -376,16 +368,18 @@ export default function MenuPage() {
   };
 
   async function onSave() {
-    if (!data || saving) return;
-    setSaving(true);
+    if (!data || saving) return
+    setSaving(true)
+    clearFeedback()
     try {
-      data.items.forEach((item) => catalogPrice(item.title, item.price));
-      await saveMenu(data);
-      alert('Изменения опубликованы на сайте');
-    } catch (e: any) {
-      alert('Ошибка сохранения: ' + (e?.message || 'unknown'));
+      data.items.forEach((item) => catalogPrice(item.title, item.price))
+      await saveMenu(data)
+      markSaved([data])
+      notify('Фуршетное меню опубликовано')
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Не удалось опубликовать меню', 'error')
     } finally {
-      setSaving(false);
+      setSaving(false)
     }
   }
 
@@ -399,345 +393,165 @@ export default function MenuPage() {
   }
   if (!data) return null;
 
-  const q = query.trim().toLowerCase();
+  const q = query.trim().toLocaleLowerCase('ru')
   const items = data.items
-    .filter((it) => (filter === 'all' ? true : it.categoryId === filter))
-    .filter((it) => (q === '' ? true : it.title?.toLowerCase().includes(q)))
-    .sort(compareItems);
+    .filter((item) => (filter === 'all' || item.categoryId === filter) && item.title.toLocaleLowerCase('ru').includes(q))
+    .sort((a, b) => (categoryOrder.get(a.categoryId) ?? 0) - (categoryOrder.get(b.categoryId) ?? 0) || compareItems(a, b))
 
-  function renameCategory(catId: string, newName: string) {
-    if (!data) return;
-    setData({
-      ...data,
-      categories: data.categories.map((c) => (c.id === catId ? { ...c, name: newName } : c)),
-    });
+  function updateCategory(id: string, patch: Partial<NormalizedMenu['categories'][number]>) {
+    clearFeedback()
+    setData((current) => current && ({
+      ...current,
+      categories: current.categories.map((category) => category.id === id ? { ...category, ...patch } : category),
+    }))
   }
 
-  const iosFontFamily = iosUi.fontFamily
-  const iosPanel = iosUi.panel
-  const iosInput = iosUi.input
-  const iosInputCompact = iosUi.inputCompact
-  const iosLabel = iosUi.label
-  const iosPrimaryButton = iosUi.primaryButtonLarge
-  const iosSubtleButton = iosUi.subtleButton
-  const iosDangerButton = iosUi.dangerButton
+  function moveCategory(index: number, direction: -1 | 1) {
+    clearFeedback()
+    setData((current) => current && ({
+      ...current,
+      categories: moveEntry(cats, index, direction).map((category, index) => ({ ...category, sortOrder: index + 1 })),
+    }))
+  }
 
   return (
-    <div className="space-y-4 pb-2" style={{ fontFamily: iosFontFamily }}>
-      <section className={`${iosPanel} p-3 md:p-4 space-y-3`}>
-        <div className="relative">
-          <IoSearch className="absolute left-4 top-1/2 -translate-y-1/2 text-[#8e8e93] text-lg" />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Поиск по названию..."
-            className={`${iosInput} pl-11`}
-          />
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-2">
-          <select
-            className={iosInput}
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          >
+    <>
+      <fieldset className="min-w-0 space-y-4" disabled={saving}>
+        <legend className="sr-only">Редактирование фуршетного меню</legend>
+        <div className="grid min-w-0 gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,0.7fr)_auto]">
+          <div className="relative min-w-0">
+            <IoSearch className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={18} aria-hidden />
+            <input type="search" aria-label="Поиск по названию" placeholder="Поиск по названию" value={query}
+              className={`${iosUi.input} !pl-11`} onChange={(event) => setQuery(event.target.value)} />
+          </div>
+          <select aria-label="Фильтр по категории" className={iosUi.input} value={filter}
+            onChange={(event) => setFilter(event.target.value)}>
             <option value="all">Все категории</option>
-            {cats.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
+            {cats.map((category) => (
+              <option key={category.id} value={category.id}>{category.name}{category.isHidden ? ' (скрыта)' : ''}</option>
             ))}
           </select>
-          <button
-            className={`${iosPrimaryButton} md:min-w-[132px]`}
-            onClick={openAddDialog}
-            disabled={!newItemCategoryId || saving}
-          >
+          <button type="button" className={iosUi.primaryButton} onClick={openAddDialog}
+            disabled={!newItemCategoryId}>
             Добавить блюдо
           </button>
         </div>
-      </section>
 
-      <div className={`hidden md:block overflow-auto ${iosPanel}`}>
-        <table className="min-w-[980px] w-full text-sm text-[#111827] dark:text-[#f2f2f7]">
-          <thead className="bg-white/70 dark:bg-[#2c2c2e]/70">
-            <tr className="text-[11px] uppercase tracking-[0.04em] text-[#6b7280] dark:text-[#8e8e93]">
-              <th className="text-left p-3 w-36 font-semibold">Категория</th>
-              <th className="text-left p-3 w-64 font-semibold">Название</th>
-              <th className="text-left p-3 w-28 font-semibold">Цена</th>
-              <th className="text-left p-3 font-semibold">Описание (по строкам)</th>
-              <th className="text-left p-3 w-64 font-semibold">Картинка</th>
-              <th className="text-left p-3 w-72 font-semibold">Действия</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-black/5 dark:divide-white/5">
-            {items.map((it) => {
-              const position = categoryPositions.get(it.id)
-              const canMoveUp = (position?.index ?? 0) > 0
-              const canMoveDown = (position?.index ?? 0) < (position?.total ?? 1) - 1
-              const imageUrl = it.images?.[0]?.url ?? ''
+        {cats.length > 0 && (
+          <details className={`${iosUi.panel} px-3 sm:px-4`}>
+            <summary className="cursor-pointer py-3 font-semibold">Категории меню</summary>
+            <ul className="divide-y divide-black/10 border-t border-black/10 dark:divide-white/10 dark:border-white/10">
+              {cats.map((category, index) => (
+                <li key={category.id} className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+                  <input className={iosUi.inputCompact} aria-label={`Название категории «${category.name}»`}
+                    value={category.name} onChange={(event) => updateCategory(category.id, { name: event.target.value })} />
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                    <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+                      <input type="checkbox" className="h-5 w-5 shrink-0 accent-[#0a84ff]"
+                        aria-label={`Показывать категорию «${category.name}»`} checked={!category.isHidden}
+                        onChange={(event) => updateCategory(category.id, { isHidden: !event.target.checked })} />
+                      На сайте
+                    </label>
+                    <OrderButtons name={category.name} index={index} total={cats.length}
+                      onMove={(direction) => moveCategory(index, direction)} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
 
-              return (
-                <tr key={it.id} className="align-top">
-                  <td className="p-3">
-                    <input
-                      className={iosInputCompact}
-                      value={getCatName(it.categoryId)}
-                      onChange={(e) => renameCategory(it.categoryId, e.target.value)}
-                    />
-                  </td>
-                  <td className="p-3">
-                    <input
-                      className={iosInputCompact}
-                      aria-label="Название"
-                      value={it.title}
-                      onChange={(e) => updateItem(it.id, { title: e.target.value })}
-                    />
-                  </td>
-                  <td className="p-3">
-                    <input
-                      type="number"
-                      className={iosInputCompact}
-                      aria-label="Цена, ₽"
-                      min="0"
-                      step="0.01"
-                      value={it.price}
-                      onChange={(e) => updateItem(it.id, { price: Number(e.target.value) })}
-                    />
-                  </td>
-                  <td className="p-3">
-                    <textarea
-                      className={`${iosInputCompact} h-24 resize-y`}
-                      value={it.description.join('\n')}
-                      onChange={(e) =>
-                        updateItem(it.id, { description: e.target.value.split('\n').filter(Boolean) })
-                      }
-                    />
-                  </td>
-                  <td className="p-3">
-                    <div className="space-y-2">
-                      <input
-                        className={iosInputCompact}
-                        aria-label="Ссылка на фото"
-                        value={imageUrl}
-                        onChange={(e) =>
-                          updateItem(it.id, {
-                            images: [{ id: it.images?.[0]?.id ?? `img-${it.id}`, url: e.target.value }],
-                          })
-                        }
-                      />
-                      {imageUrl ? (
-                        <button
-                          type="button"
-                          className="relative inline-block group"
-                          onClick={() => triggerPickImage(it.id)}
-                        >
-                          <img
-                            src={imageUrl}
-                            alt={it.title}
-                            className="h-16 w-24 object-cover rounded-xl border border-black/10 dark:border-white/10"
-                          />
-                          <span className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/25 opacity-0 group-hover:opacity-100 transition">
-                            <HiOutlineCamera className="text-white" />
+        <section aria-label="Блюда">
+          {items.length === 0 ? (
+            <p className="py-4 text-sm text-slate-600 dark:text-slate-300">
+              {q ? 'По этому запросу ничего не найдено.' : 'В этой категории пока нет блюд.'}
+            </p>
+          ) : (
+            <ul className={`${iosUi.panel} divide-y divide-black/10 overflow-hidden dark:divide-white/10`}>
+              {items.map((item) => {
+                const position = categoryPositions.get(item.id)
+                const category = categoriesById.get(item.categoryId)
+                const image = item.images[0]
+                const itemTitle = item.title || 'Блюдо без названия'
+                const expanded = openItemId === item.id
+                const detailsId = `dish-${item.id}`
+
+                return (
+                  <li key={item.id} className="min-w-0 px-3 py-2 sm:px-4">
+                    <div className="grid gap-1 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-4">
+                      <button type="button" aria-expanded={expanded}
+                        aria-controls={expanded ? detailsId : undefined}
+                        className="flex min-h-12 min-w-0 items-center gap-3 rounded-lg py-1 text-left"
+                        onClick={() => setOpenItemId(expanded ? null : item.id)}>
+                        {image?.url && <img src={image.url} alt="" loading="lazy"
+                          className="h-10 w-10 shrink-0 rounded-lg object-cover" />}
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-semibold [overflow-wrap:anywhere]">{itemTitle}</span>
+                          <span className="block text-[12px] text-slate-600 [overflow-wrap:anywhere] dark:text-slate-300">
+                            {item.price} ₽ · {category?.name}{category?.isHidden ? ' · Категория скрыта' : ''}
                           </span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => triggerPickImage(it.id)}
-                          className="h-16 w-24 rounded-xl border border-dashed border-black/20 dark:border-white/20 bg-white dark:bg-[#2c2c2e] text-[11px] text-[#6b7280] dark:text-[#8e8e93] flex flex-col items-center justify-center gap-1"
-                        >
-                          <HiOutlineCamera className="text-base" />
-                          Загрузить
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                  <td className="p-3">
-                    <div className="space-y-2">
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => moveItemWithinCategory(it.id, -1)}
-                          disabled={!canMoveUp}
-                          className={iosSubtleButton}
-                          title="Поднять выше"
-                        >
-                          ↑
-                        </button>
-                        <button
-                          onClick={() => moveItemWithinCategory(it.id, 1)}
-                          disabled={!canMoveDown}
-                          className={iosSubtleButton}
-                          title="Опустить ниже"
-                        >
-                          ↓
-                        </button>
-                      </div>
-                      <select
-                        className={iosInputCompact}
-                        value={it.categoryId}
-                        onChange={(e) => moveItemToCategory(it.id, e.target.value)}
-                      >
-                        {cats.map((cat) => (
-                          <option key={`move-${it.id}-${cat.id}`} value={cat.id}>
-                            {cat.name}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        onClick={() => void confirmDelete(it.id)}
-                        className={`${iosDangerButton} w-full`}
-                        title="Удалить блюдо"
-                      >
-                        Удалить
+                        </span>
+                        <HiChevronDown size={20} className={expanded ? 'shrink-0 rotate-180' : 'shrink-0'} aria-hidden />
                       </button>
+                      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                        <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+                          <input type="checkbox" className="h-5 w-5 shrink-0 accent-[#0a84ff]"
+                            aria-label={`Показывать блюдо «${itemTitle}»`} checked={!item.isHidden}
+                            onChange={(event) => updateItem(item.id, { isHidden: !event.target.checked })} />
+                          На сайте
+                        </label>
+                        <OrderButtons name={itemTitle} index={position?.index ?? -1} total={position?.total ?? 0}
+                          onMove={(direction) => moveItemWithinCategory(item.id, direction)} />
+                      </div>
                     </div>
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="grid gap-3 md:hidden">
-        {items.map((it) => {
-          const position = categoryPositions.get(it.id)
-          const canMoveUp = (position?.index ?? 0) > 0
-          const canMoveDown = (position?.index ?? 0) < (position?.total ?? 1) - 1
-          const imageUrl = it.images?.[0]?.url ?? ''
-          const imageId = it.images?.[0]?.id ?? `img-${it.id}`
-
-          return (
-            <div key={it.id} className={`${iosPanel} p-4 space-y-3`}>
-              <div className="space-y-1">
-                <div className={iosLabel}>Категория</div>
-                <input
-                  className={iosInputCompact}
-                  value={getCatName(it.categoryId)}
-                  onChange={(e) => renameCategory(it.categoryId, e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <div className={iosLabel}>Название</div>
-                <input
-                  className={iosInputCompact}
-                  aria-label="Название"
-                  value={it.title}
-                  onChange={(e) => updateItem(it.id, { title: e.target.value })}
-                />
-              </div>
-
-              <div className="grid grid-cols-1 gap-3">
-                <div className="space-y-1">
-                  <div className={iosLabel}>Цена</div>
-                  <input
-                    type="number"
-                    className={iosInputCompact}
-                    aria-label="Цена, ₽"
-                    min="0"
-                    step="0.01"
-                    value={it.price}
-                    onChange={(e) => updateItem(it.id, { price: Number(e.target.value) })}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <div className={iosLabel}>Картинка (URL)</div>
-                  <input
-                    className={iosInputCompact}
-                    aria-label="Ссылка на фото"
-                    value={imageUrl}
-                    onChange={(e) =>
-                      updateItem(it.id, { images: [{ id: imageId, url: e.target.value }] })
-                    }
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <div className={iosLabel}>Картинка (нажмите, чтобы загрузить)</div>
-                <button
-                  type="button"
-                  className="relative group w-full aspect-square overflow-hidden rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#2c2c2e]"
-                  onClick={() => triggerPickImage(it.id)}
-                >
-                  {imageUrl ? (
-                    <>
-                      <img
-                        src={imageUrl}
-                        alt={it.title}
-                        className="h-full w-full object-cover cursor-pointer"
-                      />
-                      <span className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 group-hover:opacity-100 transition">
-                        <HiOutlineCamera className="text-white text-2xl" />
-                      </span>
-                    </>
-                  ) : (
-                    <span className="h-full w-full flex flex-col items-center justify-center gap-2 text-[#8e8e93] border-2 border-dashed border-black/15 dark:border-white/20 rounded-2xl">
-                      <HiOutlineCamera className="text-3xl" />
-                      <span className="text-sm">Загрузить фото</span>
-                    </span>
-                  )}
-                </button>
-              </div>
-
-              <div className="space-y-1">
-                <div className={iosLabel}>Описание (по строкам)</div>
-                <textarea
-                  className={`${iosInputCompact} h-28 resize-y`}
-                  value={it.description.join('\n')}
-                  onChange={(e) =>
-                    updateItem(it.id, { description: e.target.value.split('\n').filter(Boolean) })
-                  }
-                />
-              </div>
-              <div className="space-y-2">
-                <div className={iosLabel}>Перемещение</div>
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => moveItemWithinCategory(it.id, -1)}
-                    disabled={!canMoveUp}
-                    className={`${iosSubtleButton} flex-1`}
-                    title="Поднять выше"
-                  >
-                    ↑ Выше
-                  </button>
-                  <button
-                    onClick={() => moveItemWithinCategory(it.id, 1)}
-                    disabled={!canMoveDown}
-                    className={`${iosSubtleButton} flex-1`}
-                    title="Опустить ниже"
-                  >
-                    ↓ Ниже
-                  </button>
-                </div>
-                <div className={iosLabel}>Сменить категорию</div>
-                <select
-                  className={iosInputCompact}
-                  value={it.categoryId}
-                  onChange={(e) => moveItemToCategory(it.id, e.target.value)}
-                >
-                  {cats.map((cat) => (
-                    <option key={`move-mobile-${it.id}-${cat.id}`} value={cat.id}>
-                      {cat.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="pt-1">
-                <button
-                  onClick={() => void confirmDelete(it.id)}
-                  className={`${iosDangerButton} w-full`}
-                  title="Удалить блюдо"
-                >
-                  Удалить блюдо
-                </button>
-              </div>
-            </div>
-          )
-        })}
-      </div>
+                    {expanded && (
+                      <div id={detailsId} className="mt-2 grid gap-3 border-t border-black/10 py-3 dark:border-white/10 sm:grid-cols-2">
+                        <label className="grid gap-1 text-sm">
+                          Название
+                          <input className={iosUi.inputCompact} value={item.title}
+                            onChange={(event) => updateItem(item.id, { title: event.target.value })} />
+                        </label>
+                        <label className="grid gap-1 text-sm">
+                          Цена, ₽
+                          <input type="number" min="0" step="0.01" className={iosUi.inputCompact} value={item.price}
+                            onChange={(event) => updateItem(item.id, { price: Number(event.target.value) })} />
+                        </label>
+                        <label className="grid min-w-0 gap-1 text-sm">
+                          Категория
+                          <select className={iosUi.inputCompact} value={item.categoryId}
+                            onChange={(event) => moveItemToCategory(item.id, event.target.value)}>
+                            {cats.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+                          </select>
+                        </label>
+                        <label className="grid min-w-0 gap-1 text-sm">
+                          Ссылка на фото
+                          <input type="url" className={iosUi.inputCompact} value={image?.url ?? ''}
+                            onChange={(event) => updateItem(item.id, {
+                              images: [{ id: image?.id ?? `img-${item.id}`, url: event.target.value }],
+                            })} />
+                        </label>
+                        <label className="grid gap-1 text-sm sm:col-span-2">
+                          Описание
+                          <textarea rows={3} className={`${iosUi.inputCompact} resize-y`} value={item.description.join('\n')}
+                            onChange={(event) => updateItem(item.id, { description: event.target.value.split('\n') })} />
+                        </label>
+                        <div className="flex flex-wrap justify-between gap-2 sm:col-span-2">
+                          <button type="button" className={`${iosUi.subtleButton} min-h-11 gap-2`} onClick={() => triggerPickImage(item.id)}>
+                            <HiOutlineCamera size={18} aria-hidden /> Загрузить фото
+                          </button>
+                          <button type="button" className={`${iosUi.dangerButton} min-h-11`} onClick={() => void confirmDelete(item.id)}>
+                            Удалить блюдо
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </section>
+      </fieldset>
 
       <AddItemSheet
         open={isAddDialogOpen}
@@ -759,8 +573,9 @@ export default function MenuPage() {
       />
       {!isAddDialogOpen ? (
         <BottomActionBar
-          text={saving ? 'Подождите…' : 'Опубликовать на сайте'}
-          onClick={onMainButtonClick}
+          text={saving ? 'Публикуем…' : 'Опубликовать на сайте'}
+          onClick={onSave}
+          status={status}
           disabled={saving}
           loading={saving}
         />
@@ -772,6 +587,6 @@ export default function MenuPage() {
         className="hidden"
         onChange={handleFileChange}
       />
-    </div>
+    </>
   );
 }

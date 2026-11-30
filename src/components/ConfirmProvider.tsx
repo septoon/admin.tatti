@@ -31,6 +31,7 @@ const initialState: ConfirmState = {
 
 export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = React.useState<ConfirmState>(initialState)
+  const cancelRef = React.useRef<HTMLButtonElement>(null)
   const resolverRef = React.useRef<((value: boolean) => void) | null>(null)
 
   const close = React.useCallback((result: boolean) => {
@@ -40,6 +41,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const confirm = React.useCallback<ConfirmFn>((options) => {
+    if (resolverRef.current) return Promise.resolve(false)
     return new Promise<boolean>((resolve) => {
       resolverRef.current = resolve
       setState({
@@ -55,34 +57,34 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
 
   const confirmButtonClass =
     state.tone === 'danger'
-      ? 'inline-flex items-center justify-center rounded-2xl bg-[#ff3b30] px-4 py-3 text-[15px] font-semibold text-white shadow-[0_10px_24px_rgba(255,59,48,0.24)] transition hover:bg-[#e03229]'
+      ? 'inline-flex items-center justify-center min-h-11 rounded-xl bg-red-700 px-4 py-3 text-[15px] font-semibold text-white transition hover:bg-red-800'
       : iosUi.primaryButtonLarge
 
   return (
     <ConfirmContext.Provider value={confirm}>
       {children}
       <Transition appear show={state.open} as={Fragment}>
-        <Dialog as="div" className="relative z-50" onClose={() => close(false)}>
+        <Dialog as="div" role="alertdialog" initialFocus={cancelRef} className="relative z-50" onClose={() => close(false)}>
           <Transition.Child
             as={Fragment}
-            enter="ease-out duration-200"
+            enter="ease-out duration-200 motion-reduce:transition-none"
             enterFrom="opacity-0"
             enterTo="opacity-100"
-            leave="ease-in duration-150"
+            leave="ease-in duration-150 motion-reduce:transition-none"
             leaveFrom="opacity-100"
             leaveTo="opacity-0"
           >
-            <div className="fixed inset-0 bg-black/40 backdrop-blur-[2px]" />
+            <div className="fixed inset-0 bg-black/55" />
           </Transition.Child>
 
           <div className="fixed inset-0 overflow-y-auto p-4">
             <div className="flex min-h-full items-center justify-center">
               <Transition.Child
                 as={Fragment}
-                enter="ease-out duration-200"
+                enter="ease-out duration-200 motion-reduce:transition-none"
                 enterFrom="opacity-0 scale-95"
                 enterTo="opacity-100 scale-100"
-                leave="ease-in duration-150"
+                leave="ease-in duration-150 motion-reduce:transition-none"
                 leaveFrom="opacity-100 scale-100"
                 leaveTo="opacity-0 scale-95"
               >
@@ -99,7 +101,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
                     </Dialog.Description>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
-                    <button type="button" className={iosUi.subtleButton} onClick={() => close(false)}>
+                    <button type="button" ref={cancelRef} className={`${iosUi.subtleButton} min-h-11`} onClick={() => close(false)}>
                       {state.cancelText}
                     </button>
                     <button type="button" className={confirmButtonClass} onClick={() => close(true)}>

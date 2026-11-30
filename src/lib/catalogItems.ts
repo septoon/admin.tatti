@@ -14,3 +14,13 @@ export function nextCatalogItemId(ids: Array<number | string | undefined>): numb
   while (used.has(id)) id += 1;
   return id;
 }
+
+
+export function orderedCatalogEntries<T>(catalog: Record<string, T>): [string, T][] {
+  function order(item: unknown): number {
+    if (!item || typeof item !== 'object' || !('sortOrder' in item)) return 0
+    return typeof item.sortOrder === 'number' && Number.isFinite(item.sortOrder) ? item.sortOrder : 0
+  }
+
+  return Object.entries(catalog).sort(([, a], [, b]) => order(a) - order(b))
+}

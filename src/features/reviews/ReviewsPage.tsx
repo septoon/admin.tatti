@@ -5,6 +5,9 @@ import { useConfirm } from '../../components/ConfirmProvider';
 import { iosUi } from '../../styles/ios';
 import { convertImageToWebp } from '../../lib/imageToWebp';
 import { IoAttachOutline } from 'react-icons/io5';
+import { useAdminDraft } from '../../lib/useAdminDraft';
+
+const emptyReview = { name: '', reviewText: '', rating: 5, image: '' };
 
 export default function ReviewsPage() {
   const confirmDialog = useConfirm()
@@ -12,10 +15,13 @@ export default function ReviewsPage() {
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
 
-  const [form, setForm] = React.useState({ name: '', reviewText: '', rating: 5, image: '' });
+  const [form, setForm] = React.useState(emptyReview);
   const [imageFile, setImageFile] = React.useState<File | null>(null)
   const [imagePreviewUrl, setImagePreviewUrl] = React.useState('')
   const [submitting, setSubmitting] = React.useState(false)
+  const { markSaved } = useAdminDraft([form, imageFile], submitting)
+
+  React.useEffect(() => { markSaved([emptyReview, null]) }, [markSaved])
 
   React.useEffect(() => {
     if (!imageFile) {
@@ -57,7 +63,7 @@ export default function ReviewsPage() {
 
       const created = await appendToArrayFile('reviews.json', { ...form, image: imageUrl });
       setList((prev) => [...prev, created]);
-      setForm({ name: '', reviewText: '', rating: 5, image: '' });
+      setForm(emptyReview);
       setImageFile(null)
     } catch (e: any) {
       alert('Не удалось добавить отзыв: ' + (e?.message || 'unknown'))

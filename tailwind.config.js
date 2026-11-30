@@ -1,3 +1,4 @@
+const colors = require('tailwindcss/colors');
 
 /** @type {import('tailwindcss').Config} */
 module.exports = {
@@ -8,6 +9,7 @@ module.exports = {
       xs: '0.55rem',
       sm: '0.8rem',
       base: '1rem',
+      lg: '1.125rem',
       xl: '1.25rem',
       '2xl': '1.563rem',
       '3xl': '1.953rem',
@@ -72,7 +74,10 @@ module.exports = {
       'gray': '#808080',
       'gray-300': '#E0E0E0',
       'gray-500': '#9E9E9E',
-      'red': '#FF0000',
+      red: { ...colors.red, DEFAULT: '#FF0000' },
+      slate: colors.slate,
+      amber: colors.amber,
+      emerald: colors.emerald,
       'orange': '#FFA500',
       'orange-600': '#FB8C00',
       'light-gray': '#D3D3D3',

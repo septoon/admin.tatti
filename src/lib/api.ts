@@ -1,7 +1,10 @@
 import axios from 'axios';
 import { normalizeMenuLegacy, denormalizeToLegacy } from './menuNormalize';
 import type { NormalizedMenu } from './types';
+import type { CatalogSummary } from './catalogSummary';
 import { getStoredAdminPin } from './adminAuth';
+import { normalizeSiteNavigation } from './siteNavigation';
+import type { SiteNavigationItem } from './siteNavigation';
 
 // ⚠️ Не хардкодим URL. Ожидаем REACT_APP_API_BASE из .env (или прокинутый глобально).
 const envBase =
@@ -18,6 +21,9 @@ if (!envBase) {
 const baseURL = envBase?.replace(/\/$/, ''); // без завершающего '/'
 export const api = axios.create({ baseURL: baseURL || undefined });
 const adminPinHeader = 'X-Admin-Pin';
+const revisionHeader = 'x-catalog-revision';
+const revisions = new Map<string, string>();
+const latestLoads = new Map<string, symbol>();
 
 const menuImageUploadEndpoint = process.env.REACT_APP_IMAGE_UPLOAD_ENDPOINT || '/api/upload/menu-image';
 
@@ -40,7 +46,28 @@ function normalizeJsonFileName(path: string): string {
 // Универсальный GET через защищённый admin API.
 async function getJson(path: string) {
   const fileName = normalizeJsonFileName(path);
-  const { data } = await api.get(`/api/data/${fileName}`);
+  const load = Symbol();
+  latestLoads.set(fileName, load);
+  try {
+    const { data, headers } = await api.get(`/api/data/${fileName}`);
+    if (latestLoads.get(fileName) === load) rememberRevision(fileName, headers[revisionHeader]);
+    return data;
+  } catch (error) {
+    if (latestLoads.get(fileName) === load && axios.isAxiosError(error) && error.response?.status === 404) {
+      rememberRevision(fileName, error.response.headers[revisionHeader]);
+    }
+    throw error;
+  }
+}
+
+function rememberRevision(fileName: string, value: unknown) {
+  if (typeof value === 'string') revisions.set(fileName, value);
+  else revisions.delete(fileName);
+}
+
+export async function getCatalogSummary(): Promise<CatalogSummary> {
+  const { data } = await api.get<CatalogSummary>('/api/admin/catalog-summary');
+  if (!data?.navigation || !Array.isArray(data.sections)) throw new Error('Не удалось загрузить сводку');
   return data;
 }
 
@@ -72,20 +99,42 @@ export async function getFile(path: string): Promise<any> {
   return getJson(path);
 }
 
-export async function getSeasonalCatalog(name: 'easter' | 'new-year') {
+async function getOptionalJson(name: string) {
   try {
     return await getJson(name);
   } catch (error) {
-    if (axios.isAxiosError(error) && error.response?.status === 404) return {};
+    if (axios.isAxiosError(error) && error.response?.status === 404) return null;
     throw error;
   }
 }
 
-export async function putFile(fileName: string, body: any) {
-  // Пишем через PUT на /api/data/<fileName>
-  const url = `/api/data/${fileName}`;
-  const { data } = await api.put(url, body);
-  return data;
+export async function getSeasonalCatalog(name: 'easter' | 'new-year') {
+  return (await getOptionalJson(name)) ?? {};
+}
+
+export async function getSiteNavigation() {
+  return normalizeSiteNavigation(await getOptionalJson('site-navigation'));
+}
+
+export function saveSiteNavigation(items: SiteNavigationItem[]) {
+  return putFile('site-navigation.json', items);
+}
+
+export async function putFile(fileName: string, body: unknown) {
+  const revision = revisions.get(fileName);
+  try {
+    const { data, headers } = await api.put(`/api/data/${fileName}`, body, {
+      headers: revision ? { [revisionHeader]: revision } : undefined,
+    });
+    rememberRevision(fileName, headers[revisionHeader]);
+    return data;
+  } catch (error) {
+    if (axios.isAxiosError(error) && [400, 409].includes(error.response?.status ?? 0)) {
+      const message: unknown = error.response?.data?.error;
+      if (typeof message === 'string') throw new Error(message);
+    }
+    throw new Error('Не удалось опубликовать изменения. Попробуйте ещё раз.');
+  }
 }
 
 export async function appendToArrayFile(fileName: string, entry: any) {

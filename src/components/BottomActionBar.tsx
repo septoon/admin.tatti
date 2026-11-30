@@ -1,29 +1,36 @@
 import React from 'react'
+import { createPortal } from 'react-dom'
 import { iosUi } from '../styles/ios'
+import type { ActionStatus } from '../lib/useAdminDraft'
+
+export const AdminActionSlot = React.createContext<HTMLDivElement | null>(null)
 
 type Props = {
   text: string
   onClick: () => void
   disabled?: boolean
   loading?: boolean
+  status?: ActionStatus | null
 }
 
-export default function BottomActionBar({ text, onClick, disabled = false, loading = false }: Props) {
-  return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40">
-      <div className="pointer-events-auto w-full border-t border-black/10 bg-[#f2f2f7]/96 px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3 shadow-[0_-18px_40px_rgba(0,0,0,0.12)] backdrop-blur-xl dark:border-white/10 dark:bg-[#1c1c1e]/96 dark:shadow-[0_-18px_40px_rgba(0,0,0,0.4)]">
-        <div className="mx-auto max-w-7xl">
-          <button
-            type="button"
-            className={`${iosUi.primaryButtonLarge} w-full`}
-            onClick={onClick}
-            disabled={disabled}
-            aria-busy={loading}
-          >
-            {text}
-          </button>
-        </div>
-      </div>
+export default function BottomActionBar({ text, onClick, disabled = false, loading = false, status }: Props) {
+  const slot = React.useContext(AdminActionSlot)
+  const actions = (
+    <div className="admin-actions-inner">
+      {status && (
+        <p role={status.tone === 'error' ? 'alert' : 'status'} className={`text-sm ${
+          status.tone === 'error' ? 'text-red-700 dark:text-red-300'
+          : status.tone === 'pending' ? 'text-amber-900 dark:text-amber-200'
+          : 'text-emerald-800 dark:text-emerald-300'
+        }`}>
+          {status.text}
+        </p>
+      )}
+      <button type="button" className={`${iosUi.primaryButtonLarge} min-h-11 w-full sm:w-auto`}
+        onClick={onClick} disabled={disabled} aria-busy={loading}>
+        {text}
+      </button>
     </div>
   )
+  return slot ? createPortal(actions, slot) : null
 }

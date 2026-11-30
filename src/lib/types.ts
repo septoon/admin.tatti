@@ -14,6 +14,7 @@ export interface Item {
   categoryId: string
   price: number
   images: ImageObj[]
+  isHidden?: boolean
   available?: boolean
   featured?: boolean
   sortOrder?: number

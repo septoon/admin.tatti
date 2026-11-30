@@ -1,11 +1,12 @@
 import React from 'react'
-import { catalogPrice, nextCatalogItemId } from '../../lib/catalogItems'
+import { catalogPrice, nextCatalogItemId, orderedCatalogEntries } from '../../lib/catalogItems'
 import { getFile, putFile, uploadAdminImage } from '../../lib/api'
 import SimpleItemsEditor, { type Item } from '../../components/SimpleItemsEditor'
 import SimpleAddItemSheet, { type SimpleItemDraft } from '../../components/SimpleAddItemSheet'
 import Loader from '../../components/Loader/Loader'
 import BottomActionBar from '../../components/BottomActionBar'
 import { iosUi } from '../../styles/ios'
+import { useAdminDraft } from '../../lib/useAdminDraft'
 import { convertImageToWebp } from '../../lib/imageToWebp'
 
 // Тип строки редактора: базовые поля + служебные
@@ -16,7 +17,7 @@ type Row = Item & {
 // Помощник: из объекта (как в cakes.json) -> массив для редактора
 function cakesObjectToRows(obj: any): Row[] {
   if (!obj || typeof obj !== 'object') return []
-  return Object.entries(obj).map(([key, v]: any, index) => {
+  return orderedCatalogEntries(obj).map(([key, v]: any, index) => {
     const image: string | string[] = Array.isArray(v?.images)
       ? (v.images as string[])
       : Array.isArray(v?.image)
@@ -31,6 +32,7 @@ function cakesObjectToRows(obj: any): Row[] {
       name: v?.name ?? '',
       price: typeof v?.price === 'number' ? v.price : Number(v?.price ?? 0),
       image,
+      isHidden: v?.hidden === true,
       description: Array.isArray(v?.description) ? v.description : [],
     }
   })
@@ -39,7 +41,7 @@ function cakesObjectToRows(obj: any): Row[] {
 // Помощник: из массива редактора -> объект формата cakes.json
 function rowsToCakesObject(rows: Row[]): Record<string, any> {
   const out: Record<string, any> = Object.create(null)
-  rows.forEach((r) => {
+  rows.forEach((r, index) => {
     const images: string[] = Array.isArray(r.image)
       ? r.image.map((url) => url.trim()).filter(Boolean)
       : (r.image ? [String(r.image)] : [])
@@ -47,6 +49,8 @@ function rowsToCakesObject(rows: Row[]): Record<string, any> {
     const price = catalogPrice(r.name, r.price)
     out[r._key] = {
       id: r.id,
+      sortOrder: index + 1,
+      ...(r.isHidden ? { hidden: true } : {}),
       name: r.name ?? '',
       price,
       description: Array.isArray(r.description) ? r.description : [],
@@ -83,6 +87,7 @@ export default function CakesPage() {
   const [uploadingImage, setUploadingImage] = React.useState(false)
   const [isAddDialogOpen, setIsAddDialogOpen] = React.useState(false)
   const [addingItem, setAddingItem] = React.useState(false)
+  const { markSaved, notify, status } = useAdminDraft([rows], saving || uploadingImage || addingItem)
   const [newItemDraft, setNewItemDraft] = React.useState<SimpleItemDraft>(createEmptyDraft())
   const [newItemImageFile, setNewItemImageFile] = React.useState<File | null>(null)
   const [newItemImagePreviewUrl, setNewItemImagePreviewUrl] = React.useState('')
@@ -95,14 +100,16 @@ export default function CakesPage() {
       try {
         setLoading(true)
         const data = await getFile('/cakes')
-        setRows(cakesObjectToRows(data))
+        const loaded = cakesObjectToRows(data)
+        setRows(loaded)
+        markSaved([loaded])
       } catch (e: any) {
         setError(e?.message || 'Ошибка загрузки')
       } finally {
         setLoading(false)
       }
     })()
-  }, [])
+  }, [markSaved])
 
   React.useEffect(() => {
     if (!newItemImageFile) {
@@ -196,9 +203,10 @@ export default function CakesPage() {
     try {
       const payload = rowsToCakesObject(rows)
       await putFile('cakes.json', payload)
-      alert('Изменения опубликованы на сайте')
-    } catch (e: any) {
-      alert('Ошибка сохранения: ' + (e?.message || 'unknown'))
+      markSaved([rows])
+      notify('Торты и десерты опубликованы')
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Не удалось сохранить изменения', 'error')
     } finally {
       setSaving(false)
     }
@@ -238,6 +246,7 @@ export default function CakesPage() {
         onUploadStateChange={setUploadingImage}
         rows={rows}
         setRows={setRows}
+        showVisibility
         onDeleteRow={deleteRow}
         enableImageUpload={true}
         uploadScope="cakes"
@@ -265,6 +274,7 @@ export default function CakesPage() {
         <BottomActionBar
           text={uploadingImage ? 'Загрузка фото…' : saving ? 'Публикация…' : 'Опубликовать на сайте'}
           onClick={onMainButtonClick}
+          status={status}
           disabled={saving || uploadingImage}
           loading={saving || uploadingImage}
         />

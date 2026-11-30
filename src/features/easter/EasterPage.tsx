@@ -1,11 +1,12 @@
 import React from 'react'
-import { catalogPrice, nextCatalogItemId } from '../../lib/catalogItems'
+import { catalogPrice, nextCatalogItemId, orderedCatalogEntries } from '../../lib/catalogItems'
 import { getSeasonalCatalog, putFile, uploadAdminImage } from '../../lib/api'
 import SimpleItemsEditor, { type Item } from '../../components/SimpleItemsEditor'
 import SimpleAddItemSheet, { type SimpleItemDraft } from '../../components/SimpleAddItemSheet'
 import Loader from '../../components/Loader/Loader'
 import BottomActionBar from '../../components/BottomActionBar'
 import { iosUi } from '../../styles/ios'
+import { useAdminDraft } from '../../lib/useAdminDraft'
 import { convertImageToWebp } from '../../lib/imageToWebp'
 
 type Row = Item & {
@@ -17,7 +18,7 @@ type Row = Item & {
 
 function easterObjectToRows(obj: any): Row[] {
   if (!obj || typeof obj !== 'object') return []
-  return Object.entries(obj).map(([key, v]: any, index) => {
+  return orderedCatalogEntries(obj).map(([key, v]: any, index) => {
     // price: если есть weights[], берём первую цену, иначе обычную price
     const priceFromWeights = Array.isArray(v?.weights) && v.weights.length > 0 ? Number(v.weights[0]?.price ?? 0) : undefined
     return {
@@ -28,6 +29,7 @@ function easterObjectToRows(obj: any): Row[] {
       weight: v?.weight,
       weights: Array.isArray(v?.weights) ? v.weights : undefined,
       image: v?.images ?? v?.image ?? '',
+      isHidden: v?.hidden === true,
       description: Array.isArray(v?.description) ? v.description : [],
     }
   })
@@ -36,10 +38,12 @@ function easterObjectToRows(obj: any): Row[] {
 // Массив строк редактора -> объект формата easter.json
 function rowsToEasterObject(rows: Row[]): Record<string, any> {
   const out: Record<string, any> = Object.create(null)
-  rows.forEach((r) => {
+  rows.forEach((r, index) => {
     const price = catalogPrice(r.name, r.price)
     out[r._key] = {
       id: r.id,
+      sortOrder: index + 1,
+      ...(r.isHidden ? { hidden: true } : {}),
       name: r.name ?? '',
       price,
       weight: r.weight,
@@ -78,6 +82,7 @@ export default function EasterPage() {
   const [uploadingImage, setUploadingImage] = React.useState(false)
   const [isAddDialogOpen, setIsAddDialogOpen] = React.useState(false)
   const [addingItem, setAddingItem] = React.useState(false)
+  const { markSaved, notify, status } = useAdminDraft([rows], saving || uploadingImage || addingItem)
   const [newItemDraft, setNewItemDraft] = React.useState<SimpleItemDraft>(createEmptyDraft())
   const [newItemImageFile, setNewItemImageFile] = React.useState<File | null>(null)
   const [newItemImagePreviewUrl, setNewItemImagePreviewUrl] = React.useState('')
@@ -90,14 +95,16 @@ export default function EasterPage() {
       try {
         setLoading(true)
         const data = await getSeasonalCatalog('easter')
-        setRows(easterObjectToRows(data))
+        const loaded = easterObjectToRows(data)
+        setRows(loaded)
+        markSaved([loaded])
       } catch (e: any) {
         setError(e?.message || 'Ошибка загрузки')
       } finally {
         setLoading(false)
       }
     })()
-  }, [])
+  }, [markSaved])
 
   React.useEffect(() => {
     if (!newItemImageFile) {
@@ -191,9 +198,10 @@ export default function EasterPage() {
     try {
       const payload = rowsToEasterObject(rows)
       await putFile('easter.json', payload)
-      alert('Изменения опубликованы на сайте')
-    } catch (e: any) {
-      alert('Ошибка сохранения: ' + (e?.message || 'unknown'))
+      markSaved([rows])
+      notify('Пасхальное меню опубликовано')
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Не удалось сохранить изменения', 'error')
     } finally {
       setSaving(false)
     }
@@ -233,6 +241,7 @@ export default function EasterPage() {
         onUploadStateChange={setUploadingImage}
         rows={rows}
         setRows={setRows}
+        showVisibility
         onDeleteRow={deleteRow}
         enableImageUpload={true}
         uploadScope="easter"
@@ -260,6 +269,7 @@ export default function EasterPage() {
         <BottomActionBar
           text={uploadingImage ? 'Загрузка фото…' : saving ? 'Публикация…' : 'Опубликовать на сайте'}
           onClick={onMainButtonClick}
+          status={status}
           disabled={saving || uploadingImage}
           loading={saving || uploadingImage}
         />

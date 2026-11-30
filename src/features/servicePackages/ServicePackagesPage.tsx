@@ -6,6 +6,7 @@ import SimpleAddItemSheet, { type SimpleItemDraft } from '../../components/Simpl
 import Loader from '../../components/Loader/Loader'
 import BottomActionBar from '../../components/BottomActionBar'
 import { iosUi } from '../../styles/ios'
+import { useAdminDraft } from '../../lib/useAdminDraft'
 import { convertImageToWebp } from '../../lib/imageToWebp'
 
 // Унифицированная строка редактора (поддержим лишние поля, чтобы не потерять их при сохранении)
@@ -14,6 +15,7 @@ type Row = {
   id?: number
   name: string
   price?: number
+  isHidden?: boolean
   image?: string | string[]
   description?: string[] // packages: includes[]; extras: note -> [string]
   // поля, которые не редактируем в этом простом редакторе, но сохраним как есть
@@ -33,6 +35,7 @@ function toRows(obj: ServicePackagesObj) {
         _key: v?.id ? String(v.id) : `pkg_${idx + 1}`,
         id: v?.id,
         name: v?.name ?? '',
+        isHidden: v?.hidden === true,
         price: typeof v?.price === 'number' ? v.price : Number(v?.price ?? 0),
         image: Array.isArray(v?.images) ? v.images : (Array.isArray(v?.image) ? v.image : (typeof v?.image === 'string' ? v.image : (typeof v?.images === 'string' ? v.images : ''))),
         description: Array.isArray(v?.includes) ? v.includes : [],
@@ -45,6 +48,7 @@ function toRows(obj: ServicePackagesObj) {
         _key: v?.id ? String(v.id) : `extra_${idx + 1}`,
         id: v?.id,
         name: v?.name ?? '',
+        isHidden: v?.hidden === true,
         price: typeof v?.price === 'number' ? v.price : Number(v?.price ?? 0),
         image: Array.isArray(v?.images) ? v.images : (Array.isArray(v?.image) ? v.image : (typeof v?.image === 'string' ? v.image : (typeof v?.images === 'string' ? v.images : ''))),
         description: Array.isArray(v?.includes)
@@ -69,6 +73,7 @@ function fromRows(pkgs: Row[], extras: Row[]): ServicePackagesObj {
       id: typeof r.id === 'number' ? r.id : generateId(idx),
       name: r.name ?? '',
       price: catalogPrice(r.name, r.price),
+      ...(r.isHidden ? { hidden: true } : {}),
       includes: Array.isArray(r.description) ? r.description : [],
       cost: r.cost || `от ${r.price} р`,
       ...imagesOrImage,
@@ -84,6 +89,7 @@ function fromRows(pkgs: Row[], extras: Row[]): ServicePackagesObj {
       id: typeof r.id === 'number' ? r.id : generateId(1000 + idx),
       name: r.name ?? '',
       price: catalogPrice(r.name, r.price),
+      ...(r.isHidden ? { hidden: true } : {}),
       includes: Array.isArray(r.description) ? r.description : [],
       note: Array.isArray(r.description) ? r.description.join(', ') : (r.note ?? ''),
       cost: r.cost || `Услуга ${r.price}₽`,
@@ -126,6 +132,7 @@ export default function ServicePackagesPage() {
   const [uploadingImage, setUploadingImage] = React.useState(false)
   const [isAddDialogOpen, setIsAddDialogOpen] = React.useState(false)
   const [addingItem, setAddingItem] = React.useState(false)
+  const { markSaved, notify, status } = useAdminDraft([pkgs, extras], saving || uploadingImage || addingItem)
   const [addMode, setAddMode] = React.useState<'package' | 'extra'>('package')
   const [newItemDraft, setNewItemDraft] = React.useState<SimpleItemDraft>(createEmptyDraft())
   const [newItemImageFile, setNewItemImageFile] = React.useState<File | null>(null)
@@ -142,13 +149,14 @@ export default function ServicePackagesPage() {
         const { pkgs, extras } = toRows(data)
         setPkgs(pkgs)
         setExtras(extras)
+        markSaved([pkgs, extras])
       } catch (e: any) {
         setError(e?.message || 'Ошибка загрузки')
       } finally {
         setLoading(false)
       }
     })()
-  }, [])
+  }, [markSaved])
 
   React.useEffect(() => {
     if (!newItemImageFile) {
@@ -248,9 +256,10 @@ export default function ServicePackagesPage() {
     try {
       const payload = fromRows(pkgs, extras)
       await putFile('servicePackages.json', payload)
-      alert('Изменения опубликованы на сайте')
-    } catch (e: any) {
-      alert('Ошибка сохранения: ' + (e?.message || 'unknown'))
+      markSaved([pkgs, extras])
+      notify('Пакеты и услуги опубликованы')
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Не удалось опубликовать услуги', 'error')
     } finally {
       setSaving(false)
     }
@@ -291,6 +300,7 @@ export default function ServicePackagesPage() {
         onUploadStateChange={setUploadingImage}
         rows={pkgs}
         setRows={setPkgs}
+        showVisibility
         onDeleteRow={delPkg}
         enableImageUpload={true}
         uploadScope="service-packages"
@@ -317,6 +327,7 @@ export default function ServicePackagesPage() {
         onUploadStateChange={setUploadingImage}
         rows={extras}
         setRows={setExtras}
+        showVisibility
         onDeleteRow={delExtra}
         enableImageUpload={true}
         uploadScope="service-packages"
@@ -344,6 +355,7 @@ export default function ServicePackagesPage() {
         <BottomActionBar
           text={uploadingImage ? 'Загрузка фото…' : saving ? 'Публикация…' : 'Опубликовать на сайте'}
           onClick={onMainButtonClick}
+          status={status}
           disabled={saving || uploadingImage}
           loading={saving || uploadingImage}
         />
